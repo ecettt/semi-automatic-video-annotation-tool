@@ -366,6 +366,7 @@ class VideoAnnotatorWindow(QWidget):
 
         menu = QMenu()
         delete_action = menu.addAction("Delete Annotation")
+        edit_action = menu.addAction("Edit Annotation")
         action = menu.exec(self.annotations_list.mapToGlobal(pos))
 
         if action == delete_action:
@@ -376,6 +377,20 @@ class VideoAnnotatorWindow(QWidget):
                 # If we're on this frame, clear the display
                 if self.current_frame == frame_num:
                     self.video_view.clear_annotations()
+        elif action == edit_action:
+            frame_num = item.data(Qt.ItemDataRole.UserRole)
+            if frame_num in self.annotations.keyframes:
+                bboxes = self.annotations.keyframes[frame_num]
+                if bboxes:
+                    old_label = bboxes[0].label
+                    label_dialog = self.LabelInputDialog(old_label)
+                    result = label_dialog.exec()
+                    if result == QDialog.DialogCode.Accepted:
+                        new_label = label_dialog.get_label()
+                        for bbox in bboxes:
+                            bbox.label = new_label
+                        self.update_annotations_list()
+
 
     def update_annotations_list(self):
         self.annotations_list.clear()
@@ -697,7 +712,7 @@ class VideoAnnotatorWindow(QWidget):
 
     def toggle_playback(self):
         if not self.cap:
-            print("No video loaded")
+            self.show_popup("No video loaded", 2000)
             return
 
         # Prevent playback if label confirmation was cancelled
