@@ -22,10 +22,8 @@ from models.tracker import VideoTracker
 from models.annotation import BoundingBox
 import cv2
 from PyQt6.QtCore import QTimer, QRectF, Qt, QSize, QThread, pyqtSignal
+from utils.file_utils import export_to_coco, export_to_yolo
 
-
-print("NumPy:", np.__version__)
-print("OpenCV:", cv2.__version__)
 
 class FilteredClassDialog(QDialog):
     def __init__(self, class_names):
@@ -1328,135 +1326,10 @@ class VideoAnnotatorWindow(QWidget):
         else:
             self.show_popup("View Mode", 1000)
 
-    def export_to_coco(self, export_path):
-        if not self.annotations.keyframes:
-            self.show_popup("No annotations to export", 2000)
-            return
-
-        coco_data = {
-            "images": [],
-            "annotations": [],
-            "categories": []
-        }
-
-        export_dir = os.path.dirname(export_path)
-        images_dir = os.path.join(export_dir, "images_coco")
-        os.makedirs(images_dir, exist_ok=True)
-
-        # Collect category info (assuming one label per export)
-        label_set = set()
-        for frame_num, bboxes in self.annotations.keyframes.items():
-            for bbox in bboxes:
-                label_set.add(bbox.label)
-        label_map = {label: idx for idx, label in enumerate(sorted(label_set))}
-
-        coco_data["categories"] = [{"id": idx, "name": label, "supercategory": "object"} for label, idx in label_map.items()]
-
-        cap = cv2.VideoCapture(self.video_path)
-        if not cap.isOpened():
-            self.show_popup("Failed to open video file", 2000)
-            return
-
-        ann_id = 1
-        frame_idx = 0
-        while cap.isOpened():
-            ret, frame = cap.read()
-            if not ret:
-                break
-            if frame_idx in self.annotations.keyframes:
-                bboxes = self.annotations.keyframes[frame_idx]
-
-                image_info = {
-                    "id": frame_idx,
-                    "width": self.video_width,
-                    "height": self.video_height,
-                    "file_name": f"annotated_images/frame_{frame_idx:05d}.jpg",
-                    "date_captured": datetime.now().isoformat()
-                }
-                coco_data["images"].append(image_info)
-
-                for bbox in bboxes:
-                    annotation = {
-                        "id": ann_id,
-                        "image_id": frame_idx,
-                        "category_id": label_map[bbox.label],
-                        "bbox": [bbox.x, bbox.y, bbox.width, bbox.height],
-                        "area": bbox.width * bbox.height,
-                        "iscrowd": 0
-                    }
-                    coco_data["annotations"].append(annotation)
-                    ann_id += 1
-
-                img_path = os.path.join(images_dir, f"{frame_idx:05d}.jpg")
-                cv2.imwrite(img_path, frame)
-
-            frame_idx += 1
-        cap.release()
-
-        with open(export_path, 'w') as f:
-            json.dump(coco_data, f, indent=4)
-
-        self.show_popup(f"Exported annotations to {export_path}", 3000)
-
-    def export_to_yolo(self, export_path, val_ratio=0.2):
-        os.makedirs(export_path, exist_ok=True)
-
-        image_dir = os.path.join(export_path, "images_yolo")
-        label_dir = os.path.join(export_path, "labels")
-        os.makedirs(image_dir, exist_ok=True)
-        os.makedirs(label_dir, exist_ok=True)
-
-
-        label_set = set()
-        for annotations in self.annotations.keyframes.values():
-            for ann in annotations:
-                label_set.add(ann.label)
-        label_map = {label: idx for idx, label in enumerate(sorted(label_set))}
-
-
-        cap = cv2.VideoCapture(self.video_path)
-        if not cap.isOpened():
-            self.show_popup("Failed to open video file", 2000)
-            return
-
-        for frame_number, annotations in self.annotations.keyframes.items():
-            cap.set(cv2.CAP_PROP_POS_FRAMES, frame_number)
-            ret, frame = cap.read()
-            if not ret:
-                continue
-
-            image_path = os.path.join(image_dir, f"{frame_number:06d}.jpg")
-            cv2.imwrite(image_path, frame)
-
-            yolo_lines = []
-            height, width = frame.shape[:2]
-            for ann in annotations:
-                class_id = label_map[ann.label]
-                x, y, w, h = ann.x, ann.y, ann.width, ann.height
-                x_center = (x + w / 2) / width
-                y_center = (y + h / 2) / height
-                w_norm = w / width
-                h_norm = h / height
-                yolo_lines.append(f"{class_id} {x_center:.6f} {y_center:.6f} {w_norm:.6f} {h_norm:.6f}")
-
-            label_path = os.path.join(label_dir, f"{frame_number:06d}.txt")
-            with open(label_path, 'w') as f:
-                f.write("\n".join(yolo_lines))
-
-        data_yaml_path = os.path.join(export_path, "data.yaml")
-        with open(data_yaml_path, 'w') as f:
-            f.write("path: {}\n".format(os.path.abspath(export_path).replace("\\", "/")))
-            f.write("train: images\n")
-            f.write("val: images\n")
-            f.write(f"nc: {len(label_map)}\n")
-            f.write("names: {}\n".format(list(label_map.keys())))
-
-        self.show_popup(f"Exported annotations to {export_path}", 3000)
 
     def export_annotations_trigger(self):
         export_formats = ["COCO", "YOLO"]
-        export_format, ok = QInputDialog.getItem(self, "Select Export Format", "Choose format:", export_formats, 0,
-                                                 False)
+        export_format, ok = QInputDialog.getItem(self, "Select Export Format", "Choose format:", export_formats, 0, False)
         if not ok:
             return
 
@@ -1466,11 +1339,11 @@ class VideoAnnotatorWindow(QWidget):
                 directory = QFileDialog.getExistingDirectory(self, "Select Directory for COCO Export")
                 if directory:
                     json_path = os.path.join(directory, "annotations.json")
-                    self.export_to_coco(json_path)
+                    export_to_coco(self.annotations, self.video_path, self.video_width, self.video_height, json_path, show_popup=self.show_popup)
             elif export_format == "YOLO":
                 directory = QFileDialog.getExistingDirectory(self, "Select Directory for YOLO Export")
                 if directory:
-                    self.export_to_yolo(directory)
+                    export_to_yolo(self.annotations, self.video_path, directory, show_popup=self.show_popup)
             return
 
         # Handle export for manually created annotations
@@ -1478,11 +1351,11 @@ class VideoAnnotatorWindow(QWidget):
             directory = QFileDialog.getExistingDirectory(self, "Select Directory for COCO Export")
             if directory:
                 json_path = os.path.join(directory, "annotations.json")
-                self.export_to_coco(json_path)
+                export_to_coco(self.annotations, self.video_path, self.video_width, self.video_height, json_path, show_popup=self.show_popup)
         elif export_format == "YOLO":
             directory = QFileDialog.getExistingDirectory(self, "Select Directory for YOLO Export")
             if directory:
-                self.export_to_yolo(directory)
+                export_to_yolo(self.annotations, self.video_path, directory, show_popup=self.show_popup)
         else:
             QMessageBox.warning(self, "Export Error", "Unsupported export format selected.")
 
