@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from typing import Dict, List, Tuple
+from typing import Dict, List, Tuple, Union
 import numpy as np
 
 @dataclass
@@ -20,10 +20,27 @@ class BoundingBox:
     def from_xyxy(cls, x1, y1, x2, y2, label=""):
         return cls(x1, y1, x2 - x1, y2 - y1, label)
 
+class SegmentationMask:
+    def __init__(self, mask: np.ndarray, label: str = "", segmentation=None, bbox=None, area=None, category_id=None):
+        self.mask = mask
+        self.label = label
+        self.segmentation = segmentation
+        self.bbox = bbox
+        self.area = area
+        self.category_id = category_id
+
+@dataclass
+class PolygonAnnotation:
+    points: List[Tuple[float, float]]
+    label: str = ""
+
+
     
 class VideoAnnotations:
     def __init__(self):
         self.keyframes: Dict[int, List[BoundingBox]] = {}
+        self.segmentation_keyframes: Dict[int, List[SegmentationMask]] = {}  # new
+        self.polygon_keyframes: Dict[int, List[PolygonAnnotation]] = {}
         self.current_label = ""  # Default label
         self.interpolated_frames: Dict[int, List[BoundingBox]] = {}
         self.tracked_frames: Dict[int, List[BoundingBox]] = {}
@@ -52,7 +69,16 @@ class VideoAnnotations:
             self.keyframes[frame_num].append(labeled_bbox)
         
         # self._update_interpolations()
-    
+
+    def add_segmentation_frame(self, frame_num: int, masks: List[SegmentationMask]):
+        """Add or update segmentation masks for a keyframe"""
+        self.segmentation_keyframes[frame_num] = masks
+
+    def add_polygon_keyframe(self, frame_idx: int, points: List[Tuple[float, float]], label: str):
+        if frame_idx not in self.polygon_keyframes:
+            self.polygon_keyframes[frame_idx] = []
+        self.polygon_keyframes[frame_idx].append(PolygonAnnotation(points=points, label=label))
+
     def _update_interpolations(self):
         """Update interpolated frames between keyframes with labels"""
         self.interpolated_frames.clear()
@@ -113,20 +139,18 @@ class VideoAnnotations:
             label=getattr(bbox, 'label', self.current_label)  # Use existing or current label
         )
         self.tracked_frames[frame_number] = [tracked_bbox]
-    
-    def add_tracked_frame(self, frame_number: int, bbox: BoundingBox):
-        """Add a tracked bounding box for a frame"""
-        self.tracked_frames[frame_number] = [bbox]
-    
-    def get_annotations_for_frame(self, frame_number: int) -> List[BoundingBox]:
-        """Get annotations for a frame, checking keyframes, interpolations, and tracked frames"""
+
+    def get_annotations_for_frame(self, frame_number: int) -> List[Union[BoundingBox, SegmentationMask]]:
+        results = []
         if frame_number in self.keyframes:
-            return self.keyframes[frame_number]
+            results.extend(self.keyframes[frame_number])
+        if frame_number in self.segmentation_keyframes:
+            results.extend(self.segmentation_keyframes[frame_number])
         if frame_number in self.interpolated_frames:
-            return self.interpolated_frames[frame_number]
+            results.extend(self.interpolated_frames[frame_number])
         if frame_number in self.tracked_frames:
-            return self.tracked_frames[frame_number]
-        return []
+            results.extend(self.tracked_frames[frame_number])
+        return results
     
     def get_last_keyframe_before(self, frame_number: int) -> Tuple[int, List[BoundingBox]]:
         """Get the last keyframe before the given frame number"""

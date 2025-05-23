@@ -15,12 +15,116 @@ def export_to_coco(annotations, video_path, video_width, video_height, export_pa
     images_dir = os.path.join(export_dir, "images_coco")
     os.makedirs(images_dir, exist_ok=True)
 
-    label_set = {bbox.label for bboxes in annotations.keyframes.values() for bbox in bboxes}
-    label_map = {label: idx for idx, label in enumerate(sorted(label_set))}
+    ann_id = 1
+    label_set = set()
+
+    for bboxes in annotations.keyframes.values():
+        label_set.update([bbox.label for bbox in bboxes])
+    for masks in annotations.segmentation_keyframes.values():
+        label_set.update([mask.label for mask in masks])
+    for polygons in annotations.polygon_keyframes.values():
+        label_set.update([polygon.label for polygon in polygons])
+
+    label_map = {label: idx + 1 for idx, label in enumerate(sorted(label_set))}
 
     coco_data["categories"] = [
         {"id": idx, "name": label, "supercategory": "object"} for label, idx in label_map.items()
     ]
+
+    cap = cv2.VideoCapture(video_path)
+    frame_idx = 0
+
+    while cap.isOpened():
+        ret, frame = cap.read()
+        if not ret:
+            break
+
+        has_annotations = (
+            frame_idx in annotations.keyframes or
+            frame_idx in annotations.segmentation_keyframes or
+            frame_idx in annotations.polygon_keyframes
+        )
+
+        if has_annotations:
+            image_filename = f"frame_{frame_idx:05d}.jpg"
+            image_path = os.path.join(images_dir, image_filename)
+            cv2.imwrite(image_path, frame)
+
+            coco_data["images"].append({
+                "id": frame_idx,
+                "width": video_width,
+                "height": video_height,
+                "file_name": os.path.join("images_coco", image_filename),
+                "date_captured": datetime.now().isoformat()
+            })
+
+            if frame_idx in annotations.keyframes:
+                for bbox in annotations.keyframes[frame_idx]:
+                    coco_data["annotations"].append({
+                        "id": ann_id,
+                        "image_id": frame_idx,
+                        "category_id": label_map[bbox.label],
+                        "bbox": [bbox.x, bbox.y, bbox.width, bbox.height],
+                        "area": bbox.width * bbox.height,
+                        "iscrowd": 0
+                    })
+                    ann_id += 1
+
+            if frame_idx in annotations.segmentation_keyframes:
+                for mask in annotations.segmentation_keyframes[frame_idx]:
+                    coco_data["annotations"].append({
+                        "id": ann_id,
+                        "image_id": frame_idx,
+                        "category_id": label_map[mask.label],
+                        "segmentation": mask.segmentation if mask.segmentation else [],
+                        "bbox": mask.bbox if mask.bbox else [0, 0, 0, 0],
+                        "area": mask.area if mask.area else 0,
+                        "iscrowd": 0
+                    })
+                    ann_id += 1
+
+            if frame_idx in annotations.polygon_keyframes:
+                for polygon in annotations.polygon_keyframes[frame_idx]:
+                    segmentation = [coord for point in polygon.points for coord in point]
+                    x_coords = [pt[0] for pt in polygon.points]
+                    y_coords = [pt[1] for pt in polygon.points]
+                    x_min, y_min = min(x_coords), min(y_coords)
+                    width, height = max(x_coords) - x_min, max(y_coords) - y_min
+                    area = width * height
+
+                    coco_data["annotations"].append({
+                        "id": ann_id,
+                        "image_id": frame_idx,
+                        "category_id": label_map[polygon.label],
+                        "segmentation": [segmentation],
+                        "bbox": [x_min, y_min, width, height],
+                        "area": area,
+                        "iscrowd": 0
+                    })
+                    ann_id += 1
+
+        frame_idx += 1
+
+    cap.release()
+
+    with open(export_path, "w") as f:
+        json.dump(coco_data, f, indent=2)
+
+    if show_popup:
+        show_popup(f"Exported annotations to {export_path}", 3000)
+
+
+def export_to_pascal_voc(annotations, video_path, export_path, show_popup=None):
+    """
+    Export annotations in Pascal VOC format.
+
+    Args:
+        annotations: Annotations object containing the bounding boxes
+        video_path: Path to the video file
+        export_path: Directory where to save the Pascal VOC files
+        show_popup: Optional function to show popup messages
+    """
+    os.makedirs(export_path, exist_ok=True)
 
     cap = cv2.VideoCapture(video_path)
     if not cap.isOpened():
@@ -28,44 +132,58 @@ def export_to_coco(annotations, video_path, video_width, video_height, export_pa
             show_popup("Failed to open video file", 2000)
         return
 
-    ann_id = 1
-    frame_idx = 0
-    while cap.isOpened():
+    for frame_number, bboxes in annotations.keyframes.items():
+        cap.set(cv2.CAP_PROP_POS_FRAMES, frame_number)
         ret, frame = cap.read()
         if not ret:
-            break
-        if frame_idx in annotations.keyframes:
-            bboxes = annotations.keyframes[frame_idx]
+            continue
 
-            image_info = {
-                "id": frame_idx,
-                "width": video_width,
-                "height": video_height,
-                "file_name": f"annotated_images/frame_{frame_idx:05d}.jpg",
-                "date_captured": datetime.now().isoformat()
-            }
-            coco_data["images"].append(image_info)
+        # Create XML content
+        xml_content = f"""<?xml version="1.0" encoding="UTF-8"?>
+<annotation>
+    <folder>annotations</folder>
+    <filename>{frame_number:06d}.jpg</filename>
+    <path>{os.path.join(export_path, f"{frame_number:06d}.jpg")}</path>
+    <source>
+        <database>Unknown</database>
+    </source>
+    <size>
+        <width>{frame.shape[1]}</width>
+        <height>{frame.shape[0]}</height>
+        <depth>3</depth>
+    </size>
+    <segmented>0</segmented>
+"""
 
-            for bbox in bboxes:
-                annotation = {
-                    "id": ann_id,
-                    "image_id": frame_idx,
-                    "category_id": label_map[bbox.label],
-                    "bbox": [bbox.x, bbox.y, bbox.width, bbox.height],
-                    "area": bbox.width * bbox.height,
-                    "iscrowd": 0
-                }
-                coco_data["annotations"].append(annotation)
-                ann_id += 1
+        # Add object annotations for each bounding box
+        for bbox in bboxes:
+            xml_content += f"""
+    <object>
+        <name>{bbox.label}</name>
+        <pose>Unspecified</pose>
+        <truncated>0</truncated>
+        <difficult>0</difficult>
+        <bndbox>
+            <xmin>{int(bbox.x)}</xmin>
+            <ymin>{int(bbox.y)}</ymin>
+            <xmax>{int(bbox.x + bbox.width)}</xmax>
+            <ymax>{int(bbox.y + bbox.height)}</ymax>
+        </bndbox>
+    </object>
+"""
 
-            img_path = os.path.join(images_dir, f"{frame_idx:05d}.jpg")
-            cv2.imwrite(img_path, frame)
+        xml_content += "</annotation>"
 
-        frame_idx += 1
+        # Save XML file
+        xml_filename = os.path.join(export_path, f"{frame_number:06d}.xml")
+        with open(xml_filename, 'w') as f:
+            f.write(xml_content)
+
+        # Save image file
+        img_filename = os.path.join(export_path, f"{frame_number:06d}.jpg")
+        cv2.imwrite(img_filename, frame)
+
     cap.release()
-
-    with open(export_path, 'w') as f:
-        json.dump(coco_data, f, indent=4)
 
     if show_popup:
         show_popup(f"Exported annotations to {export_path}", 3000)

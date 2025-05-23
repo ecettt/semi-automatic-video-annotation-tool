@@ -20,9 +20,10 @@ from views.controls import VideoControls
 from models.annotation import VideoAnnotations
 from models.tracker import VideoTracker
 from models.annotation import BoundingBox
+from models.annotation import SegmentationMask
 import cv2
 from PyQt6.QtCore import QTimer, QRectF, Qt, QSize, QThread, pyqtSignal
-from utils.file_utils import export_to_coco, export_to_yolo
+from utils.file_utils import export_to_coco, export_to_yolo, export_to_pascal_voc
 
 
 class FilteredClassDialog(QDialog):
@@ -219,6 +220,13 @@ class VideoAnnotatorWindow(QWidget):
         }
     """)
 
+        # Add Drawing Mode dropdown above the video display
+        self.drawing_mode_dropdown = QComboBox()
+        self.drawing_mode_dropdown.addItems(["Bounding Box", "Polygon"])
+        self.drawing_mode_dropdown.setStyleSheet("color: white; background-color: #2a2a2a;")
+        self.drawing_mode_dropdown.currentTextChanged.connect(self.on_drawing_mode_changed)
+        video_layout.addWidget(QLabel("Drawing Mode:", parent=self))
+        video_layout.addWidget(self.drawing_mode_dropdown)
         video_layout.addWidget(self.video_view, 1)
 
         # Playback controls
@@ -394,22 +402,28 @@ class VideoAnnotatorWindow(QWidget):
                             bbox.label = new_label
                         self.update_annotations_list()
 
-
     def update_annotations_list(self):
         self.annotations_list.clear()
 
-        for frame_num in sorted(self.annotations.keyframes.keys()):
-            bboxes = self.annotations.keyframes[frame_num]
-            time_str = self.format_time(frame_num)
+        all_frames = set(self.annotations.keyframes.keys()) | set(self.annotations.segmentation_keyframes.keys() | set(self.annotations.polygon_keyframes.keys()))
 
-            labels = ", ".join([bbox.label for bbox in bboxes])
-            item_text = f"Frame {frame_num} ({time_str}) - {len(bboxes)} box(es) [{labels}]"
+        for frame_num in sorted(all_frames):
+            labels = set()
+            if frame_num in self.annotations.keyframes:
+                bboxes = self.annotations.keyframes[frame_num]
+                labels.update([bbox.label for bbox in bboxes])
+            if frame_num in self.annotations.segmentation_keyframes:
+                masks = self.annotations.segmentation_keyframes[frame_num]
+                labels.update([mask.label for mask in masks])
+            if frame_num in self.annotations.polygon_keyframes:
+                polygons = self.annotations.polygon_keyframes[frame_num]
+                labels.update([p.label for p in polygons])
+
+            time_str = self.format_time(frame_num)
+            item_text = f"Frame {frame_num} ({time_str}) - {len(labels)} annotation(s) [{', '.join(labels)}]"
 
             item = QListWidgetItem(item_text)
-            item.setData(Qt.ItemDataRole.UserRole, frame_num)  # Store frame number
-
-
-            # Highlight if it's the current frame
+            item.setData(Qt.ItemDataRole.UserRole, frame_num)
             if frame_num == self.current_frame:
                 item.setBackground(QColor(70, 70, 70))
 
@@ -851,51 +865,30 @@ class VideoAnnotatorWindow(QWidget):
         # Update frame counter
         self.current_frame += 1
 
-        # blurlu frameleri ekranda göster fakat anotasyon yapmadan atla
         if self.skip_blurry_frames:
             if blurry:
                 mean = np.mean(self.frame_variances)
                 std = np.std(self.frame_variances)
                 threshold = mean - 1.0 * std
                 print(f"Skipped blurry frame {self.current_frame} (Variance: {variance:.2f}, Threshold: {threshold:.2f})")
-                self.process_frame(frame)
-                self.update_controls()
+                if not self.model:
+                    self.process_frame(frame)
+                    self.update_controls()
                 return
 
         if self.model and self.model_class_id is not None and hasattr(self, 'selected_export_fps'):
             frame_interval = int(self.fps / self.selected_export_fps)
             if self.current_frame % frame_interval == 0:
-                if self.model_type == "YOLO":
-                    results = self.model.predict(frame, imgsz=640, conf=0.25, verbose=False)
-                    for r in results:
-                        for box in r.boxes:
-                            if int(box.cls) == self.model_class_id:
-                                x1, y1, x2, y2 = map(int, box.xyxy[0])
-                                bbox_width = x2 - x1
-                                bbox_height = y2 - y1
-                                bbox = BoundingBox(x1, y1, bbox_width, bbox_height, label=self.selected_class_name)
-                                self.annotations.add_keyframe(self.current_frame, [bbox])
-                                self.update_annotations_list()
-                else:
-                    try:
-                        input_tensor = self.preprocess_for_segmentation(frame)
-                        with torch.no_grad():
-                            output = self.model(input_tensor.to(self.device))
-                            probs = torch.sigmoid(output).squeeze().cpu().numpy()
-                            if self.model_class_id is not None and self.model_class_id < probs.shape[0]:
-                                class_prob = probs[self.model_class_id]
-                                mask = (class_prob > 0.5).astype('uint8') * 255
-                            else:
-                                return
-                            contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-                            for contour in contours:
-                                if cv2.contourArea(contour) > 100:
-                                    x, y, w, h = cv2.boundingRect(contour)
-                                    bbox = BoundingBox(x, y, w, h, label=self.selected_class_name)
-                                    self.annotations.add_keyframe(self.current_frame, [bbox])
-                                    self.update_annotations_list()
-                    except Exception as e:
-                        print(f"Segmentation prediction error: {str(e)}")
+                results = self.model.predict(frame, imgsz=640, conf=0.25, verbose=False)
+                for r in results:
+                    for box in r.boxes:
+                        if int(box.cls) == self.model_class_id:
+                            x1, y1, x2, y2 = map(int, box.xyxy[0])
+                            bbox_width = x2 - x1
+                            bbox_height = y2 - y1
+                            bbox = BoundingBox(x1, y1, bbox_width, bbox_height, label=self.selected_class_name)
+                            self.annotations.add_keyframe(self.current_frame, [bbox])
+                            self.update_annotations_list()
         if self.tracker and self.tracker.is_tracking and hasattr(self, 'selected_export_fps'):
             frame_interval = int(self.fps / self.selected_export_fps)
             if self.current_frame % frame_interval == 0:
@@ -909,6 +902,122 @@ class VideoAnnotatorWindow(QWidget):
         self.process_frame(frame)
         self.update_controls()
 
+
+    # def next_frame(self):
+    #     if not self.cap or not self.cap.isOpened():
+    #         return
+    #
+    #     if self.current_frame >= self.frame_count - 1:
+    #         # Video reached the end - stop playback but don't rewind
+    #         self.timer.stop()
+    #         self.paused = True
+    #         self.update_play_button()
+    #         return
+    #
+    #     # Read frame
+    #     ret, frame = self.cap.read()
+    #     if not ret:
+    #         return
+    #
+    #     # Maintain rolling list of frame variances for dynamic blur detection
+    #     if not hasattr(self, 'frame_variances'):
+    #         self.frame_variances = []
+    #     blurry, variance = is_blurry(frame, self.frame_variances, factor=1.0)
+    #     self.frame_variances.append(variance)
+    #
+    #     # Update frame counter
+    #     self.current_frame += 1
+    #
+    #     # blurlu frameleri ekranda göster fakat anotasyon yapmadan atla
+    #     if self.skip_blurry_frames:
+    #         if blurry:
+    #             mean = np.mean(self.frame_variances)
+    #             std = np.std(self.frame_variances)
+    #             threshold = mean - 1.0 * std
+    #             print(f"Skipped blurry frame {self.current_frame} (Variance: {variance:.2f}, Threshold: {threshold:.2f})")
+    #             if not self.model:
+    #                 self.process_frame(frame)
+    #                 self.update_controls()
+    #             return
+    #
+    #     # For EfficientNet, store segmentation masks at intervals defined by selected_export_fps if set
+    #     if self.model_type == "EfficientNet" and hasattr(self, 'selected_export_fps'):
+    #         frame_interval = int(self.fps / self.selected_export_fps)
+    #         if self.current_frame % frame_interval == 0:
+    #             try:
+    #                 input_tensor = self.preprocess_for_segmentation(frame)
+    #                 with torch.no_grad():
+    #                     output = self.model(input_tensor.to(self.device))
+    #                     probs = torch.sigmoid(output).squeeze().cpu().numpy()
+    #                     class_names = ["cancer", "polyp", "myoma"]
+    #
+    #                     def mask_to_polygons(mask):
+    #                         contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    #                         polygons = []
+    #                         for contour in contours:
+    #                             if cv2.contourArea(contour) > 100:  # filter out noise
+    #                                 contour = contour.flatten().tolist()
+    #                                 if len(contour) >= 6:  # must be at least 3 points
+    #                                     polygons.append(contour)
+    #                         return polygons
+    #
+    #                     masks = []
+    #                     for i, class_name in enumerate(class_names):
+    #                         if i < probs.shape[0]:
+    #                             class_prob = probs[i]
+    #                             h, w = frame.shape[:2]
+    #                             class_prob_resized = cv2.resize(class_prob, (w, h), interpolation=cv2.INTER_LINEAR)
+    #                             class_mask = (class_prob_resized > 0.5).astype(np.uint8) * 255
+    #
+    #                             polygons = mask_to_polygons(class_mask)
+    #                             valid_polygons = [p for p in polygons if len(p) >= 6]
+    #                             # Group all valid polygons for this class into one annotation (COCO-style)
+    #                             if valid_polygons:
+    #                                 all_points = np.concatenate([np.array(p).reshape(-1, 2) for p in valid_polygons])
+    #                                 x, y, bw, bh = cv2.boundingRect(all_points.astype(np.int32))
+    #                                 area = float(np.sum([cv2.contourArea(np.array(p).reshape(-1, 2)) for p in valid_polygons]))
+    #
+    #                                 mask_obj = SegmentationMask(
+    #                                     mask=class_mask,
+    #                                     label=class_name,
+    #                                     segmentation=valid_polygons,  # multiple polygons for one instance
+    #                                     bbox=[x, y, bw, bh],
+    #                                     area=area,
+    #                                     category_id=i + 1
+    #                                 )
+    #                                 masks.append(mask_obj)
+    #
+    #                     self.annotations.add_segmentation_frame(self.current_frame, masks)
+    #                     self.update_annotations_list()
+    #             except Exception as e:
+    #                 print(f"Segmentation prediction error: {str(e)}")
+    #
+    #     # For YOLO, store bounding boxes at regular intervals if export FPS is set
+    #     elif self.model_type == "YOLO" and hasattr(self, 'selected_export_fps'):
+    #         frame_interval = int(self.fps / self.selected_export_fps)
+    #         if self.current_frame % frame_interval == 0:
+    #             results = self.model.predict(frame, imgsz=640, conf=0.25, verbose=False)
+    #             for r in results:
+    #                 for box in r.boxes:
+    #                     if int(box.cls) == self.model_class_id:
+    #                         x1, y1, x2, y2 = map(int, box.xyxy[0])
+    #                         bbox_width = x2 - x1
+    #                         bbox_height = y2 - y1
+    #                         bbox = BoundingBox(x1, y1, bbox_width, bbox_height, label=self.selected_class_name)
+    #                         self.annotations.add_keyframe(self.current_frame, [bbox])
+    #                         self.update_annotations_list()
+    #     if self.tracker and self.tracker.is_tracking and hasattr(self, 'selected_export_fps'):
+    #         frame_interval = int(self.fps / self.selected_export_fps)
+    #         if self.current_frame % frame_interval == 0:
+    #             last_bbox = self.tracker.get_last_bbox() if hasattr(self.tracker, "get_last_bbox") else None
+    #             if last_bbox:
+    #                 x, y, w, h = map(int, last_bbox)
+    #                 bbox = BoundingBox(x, y, w, h, label=self.first_label)
+    #                 self.annotations.add_keyframe(self.current_frame, [bbox])
+    #                 self.update_annotations_list()
+    #
+    #     self.process_frame(frame)
+    #     self.update_controls()
 
     def prev_frame(self):
         if not self.cap or self.current_frame <= 0:
@@ -925,18 +1034,7 @@ class VideoAnnotatorWindow(QWidget):
         if ret:
             self.process_frame(frame)
             self.update_controls()
-    #
-    # def seek_video(self, value):
-    #     if not self.cap:
-    #         return
-    #
-    #     self.current_frame = int((value / 100) * self.frame_count)
-    #     self.cap.set(cv2.CAP_PROP_POS_FRAMES, self.current_frame)
-    #
-    #     ret, frame = self.cap.read()
-    #     if ret:
-    #         self.process_frame(frame)
-    #         self.update_controls()
+
 
     def seek_video(self, value):
         if not self.cap:
@@ -1071,9 +1169,34 @@ class VideoAnnotatorWindow(QWidget):
                         output = self.model(input_tensor.to(self.device))
                         probs = torch.sigmoid(output).squeeze().cpu().numpy()
                         class_names = ["cancer", "polyp", "myoma"]
+
+                        # Print detailed segmentation information
+                        print("\nSegmentation Results:")
                         for i, class_name in enumerate(class_names):
                             prob = float(np.mean(probs[i]))
-                            print(f"{class_name}: {prob * 100:.2f}%")
+                            class_mask = (probs[i] > 0.5).astype(np.uint8)
+                            mask_area = np.sum(class_mask)
+                            total_pixels = class_mask.size
+                            mask_percentage = (mask_area / total_pixels) * 100
+
+                            print(f"\nClass: {class_name}")
+                            print(f"  Probability: {prob * 100:.2f}%")
+                            print(f"  Mask Area: {mask_area} pixels")
+                            print(f"  Mask Coverage: {mask_percentage:.2f}%")
+                            print(f"  Mask Shape: {class_mask.shape}")
+
+                            # Find connected components to detect number of instances
+                            num_labels, labels = cv2.connectedComponents(class_mask)
+                            print(f"  Number of instances: {num_labels - 1}")
+
+                            # Calculate bounding box for the mask
+                            if mask_area > 0:
+                                y, x = np.where(class_mask)
+                                x_min, x_max = np.min(x), np.max(x)
+                                y_min, y_max = np.min(y), np.max(y)
+                                bbox = (x_min, y_min, x_max - x_min, y_max - y_min)
+                                print(f"  Bounding Box: {bbox}")
+
                         if self.model_class_id is not None and self.model_class_id < probs.shape[0]:
                             h, w = frame.shape[:2]
                             class_prob = probs[self.model_class_id]
@@ -1210,9 +1333,14 @@ class VideoAnnotatorWindow(QWidget):
         if hasattr(self, 'awaiting_label_confirmation'):
             self.awaiting_label_confirmation = False
 
+        polygon_points = self.video_view.get_current_polygon_points()
 
-        if not self.cap or not self.video_view.rect_item:
-            self.show_popup("No video loaded or no bounding box drawn", 2000)
+        if not self.cap:
+            self.show_popup("No video loaded", 2000)
+            return
+
+        if not self.video_view.rect_item and not polygon_points:
+            self.show_popup("No bounding box or polygon drawn", 2000)
             return
 
         # Store current frame position
@@ -1222,8 +1350,26 @@ class VideoAnnotatorWindow(QWidget):
         if not ret:
             self.show_popup("Failed to read video frame", 2000)
             return
+        # Ask for object label if first time or after first annotation
+        if not hasattr(self, 'first_label'):
+            self.first_label = None
 
-        # Get bbox in scene coordinates
+        label_dialog = self.LabelInputDialog(self.first_label or "")
+        result = label_dialog.exec()
+        if result == QDialog.DialogCode.Accepted:
+            self.first_label = label_dialog.get_label()
+            self.annotations.current_label = self.first_label  # Ensure label sync
+            self.awaiting_label_confirmation = False
+        else:
+            self.awaiting_label_confirmation = True
+            return
+
+        if polygon_points:
+            self.annotations.add_polygon_keyframe(current_pos, polygon_points, self.first_label)
+            self.update_annotations_list()
+            self.video_view.clear_drawn_polygon()
+            return
+
         scene_rect = self.video_view.get_current_bbox()
         if not scene_rect:
             self.show_popup("No bounding box available", 2000)
@@ -1239,19 +1385,6 @@ class VideoAnnotatorWindow(QWidget):
         w = int(scene_rect.width() * scale_x)
         h = int(scene_rect.height() * scale_y)
 
-        # Ask for object label if first time or after first annotation
-        if not hasattr(self, 'first_label'):
-            self.first_label = None
-
-        label_dialog = self.LabelInputDialog(self.first_label or "")
-        result = label_dialog.exec()
-        if result == QDialog.DialogCode.Accepted:
-            self.first_label = label_dialog.get_label()
-            self.annotations.current_label = self.first_label  # Ensure label sync
-            self.awaiting_label_confirmation = False
-        else:
-            self.awaiting_label_confirmation = True
-            return
 
         # Create and add bounding box
         bbox = BoundingBox(x, y, w, h, label=self.first_label)
@@ -1364,97 +1497,72 @@ class VideoAnnotatorWindow(QWidget):
 
 
     def export_annotations_trigger(self):
-        export_formats = ["COCO", "YOLO"]
+        export_formats = ["COCO", "YOLO", "Pascal VOC"]
         export_format, ok = QInputDialog.getItem(self, "Select Export Format", "Choose format:", export_formats, 0, False)
         if not ok:
             return
 
         if self.model and self.selected_class_name:
-            # Handle export for pretrained model annotations
             if export_format == "COCO":
                 directory = QFileDialog.getExistingDirectory(self, "Select Directory for COCO Export")
                 if directory:
                     json_path = os.path.join(directory, "annotations.json")
-                    export_to_coco(self.annotations, self.video_path, self.video_width, self.video_height, json_path, show_popup=self.show_popup)
+                    for frame_bboxes in self.annotations.keyframes.values():
+                        for bbox in frame_bboxes:
+                            if bbox.width > self.video_width or bbox.height > self.video_height:
+                                self.show_popup("Warning: Some annotations may not be in video resolution.", 3000)
+                                break
+                    export_to_coco(
+                        self.annotations,
+                        self.video_path,
+                        self.video_width,
+                        self.video_height,
+                        json_path,
+                        show_popup=self.show_popup
+                    )
+                    return
             elif export_format == "YOLO":
                 directory = QFileDialog.getExistingDirectory(self, "Select Directory for YOLO Export")
                 if directory:
                     export_to_yolo(self.annotations, self.video_path, directory, show_popup=self.show_popup)
-            return
+                    return
+            elif export_format == "Pascal VOC":
+                directory = QFileDialog.getExistingDirectory(self, "Select Directory for Pascal VOC Export")
+                if directory:
+                    export_to_pascal_voc(self.annotations, self.video_path, directory, show_popup=self.show_popup)
+                    return
 
         # Handle export for manually created annotations
         if export_format == "COCO":
             directory = QFileDialog.getExistingDirectory(self, "Select Directory for COCO Export")
             if directory:
                 json_path = os.path.join(directory, "annotations.json")
-                export_to_coco(self.annotations, self.video_path, self.video_width, self.video_height, json_path, show_popup=self.show_popup)
+                # Annotations are already stored in video resolution — no scaling is required.
+                # Safety check (optional): warn if any bounding box looks incorrectly scaled
+                for frame_bboxes in self.annotations.keyframes.values():
+                    for bbox in frame_bboxes:
+                        if bbox.width > self.video_width or bbox.height > self.video_height:
+                            self.show_popup("Warning: Some annotations may not be in video resolution.", 3000)
+                            break
+                export_to_coco(
+                    self.annotations,
+                    self.video_path,
+                    self.video_width,
+                    self.video_height,
+                    json_path,
+                    show_popup=self.show_popup
+                )
         elif export_format == "YOLO":
             directory = QFileDialog.getExistingDirectory(self, "Select Directory for YOLO Export")
             if directory:
                 export_to_yolo(self.annotations, self.video_path, directory, show_popup=self.show_popup)
+        elif export_format == "Pascal VOC":
+            directory = QFileDialog.getExistingDirectory(self, "Select Directory for Pascal VOC Export")
+            if directory:
+                export_to_pascal_voc(self.annotations, self.video_path, directory, show_popup=self.show_popup)
         else:
             QMessageBox.warning(self, "Export Error", "Unsupported export format selected.")
 
-
-
-    def on_training_finished(self):
-        msg_box = QMessageBox(self)
-        msg_box.setWindowTitle("Training Complete")
-        msg_box.setText("Model training has completed successfully.")
-        auto_btn = msg_box.addButton("Auto-Annotate with Model", QMessageBox.ButtonRole.AcceptRole)
-        msg_box.addButton("Close", QMessageBox.ButtonRole.RejectRole)
-
-        def on_auto_annotate():
-            self.auto_annotate_with_model()
-            self.cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
-            self.current_frame = 0
-            ret, frame = self.cap.read()
-            if ret:
-                self.process_frame(frame)
-                self.update_controls()
-
-        msg_box.buttonClicked.connect(lambda btn: on_auto_annotate() if btn == auto_btn else None)
-        msg_box.exec()
-
-    def auto_annotate_with_model(self, model_path="trained_models/run1/weights/best.pt", conf_threshold=0.25):
-        if not os.path.exists(model_path):
-            self.show_popup(f"Model not found at {model_path}", 2000)
-            return
-        self.model = YOLO(model_path)
-        cap = cv2.VideoCapture(self.video_path)
-        if not cap.isOpened():
-            self.show_popup("Failed to open video file", 2000)
-            return
-        total_frames=int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-        frame_index=0
-        processed=0
-
-        while cap.isOpened():
-            ret, frame = cap.read()
-            if not ret:
-                break
-
-            results = self.model.predict(frame, imgsz=40, conf=conf_threshold, verbose=False)
-
-            for r in results:
-                for box in r.boxes:
-                    x1, y1, x2, y2 = box.xyxy[0].toList()
-                    cls = int(box.cls[0].item())
-                    label = self.model.names[cls]
-                    # Corrected bounding box calculation and keyframe addition
-                    self.annotations.add_keyframe(
-                        frame_index, [
-                            BoundingBox(
-                                int(x1), int(y1), int(x2 - x1), int(y2 - y1), label=label
-                            )
-                        ]
-                    )
-            frame_index += 1
-            processed+=1
-            if processed % 10 == 0:
-                print(f"Processed {processed}/{total_frames} frames...")
-        cap.read()
-        self.show_popup("Auto-annotation completed.", 2000)
 
     def use_pretrained_model(self):
         model_type, ok = QInputDialog.getItem(
@@ -1601,4 +1709,8 @@ class VideoAnnotatorWindow(QWidget):
         return False
 
 
-
+    def on_drawing_mode_changed(self, mode):
+        if mode == "Polygon":
+            self.video_view.enable_polygon_mode(True)
+        else:
+            self.video_view.enable_polygon_mode(False)

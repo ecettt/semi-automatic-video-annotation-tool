@@ -1,5 +1,6 @@
 from PyQt6.QtWidgets import QGraphicsView, QGraphicsScene, QGraphicsPixmapItem
-from PyQt6.QtGui import QPen, QBrush, QColor, QPainter
+from PyQt6.QtWidgets import QGraphicsPolygonItem
+from PyQt6.QtGui import QPen, QBrush, QColor, QPainter, QPolygonF
 from PyQt6.QtCore import Qt, QRectF
 
 class VideoGraphicsView(QGraphicsView):
@@ -20,6 +21,9 @@ class VideoGraphicsView(QGraphicsView):
         self.start_pos = None
         self.end_pos = None
         self.rect_item = None
+        self.polygon_mode = False
+        self.current_polygon_points = []
+        self.polygon_item = None
         self.scene = QGraphicsScene(self)
         self.setScene(self.scene)
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -34,6 +38,20 @@ class VideoGraphicsView(QGraphicsView):
         self.original_rect = None
         self.editing_mode = False
         self.new_annotation_mode = False
+
+    def enable_polygon_mode(self, enabled=True):
+        self.polygon_mode = enabled
+        self.set_new_annotation_mode(enabled)
+        self.current_polygon_points = []
+        if self.polygon_item:
+            self.scene.removeItem(self.polygon_item)
+            self.polygon_item = None
+
+    def clear_drawn_polygon(self):
+        if self.polygon_item:
+            self.scene.removeItem(self.polygon_item)
+            self.polygon_item = None
+        self.current_polygon_points = []
 
 
     def set_new_annotation_mode(self, enabled):
@@ -74,13 +92,13 @@ class VideoGraphicsView(QGraphicsView):
         if self.scene and self.video_pixmap_item.pixmap():
             self.fitInView(self.scene.sceneRect(), Qt.AspectRatioMode.KeepAspectRatio)
         super().resizeEvent(event)
-    
+
     def clear_annotations(self):
         if self.rect_item:
             self.scene.removeItem(self.rect_item)
             self.rect_item = None
         self.clear_resize_handles()
-    
+
     def clear_resize_handles(self):
         for handle in self.resize_handles:
             if handle in self.scene.items():
@@ -117,26 +135,26 @@ class VideoGraphicsView(QGraphicsView):
                             rect.bottomRight().y() - self.resize_handle_size / 2,
                             self.resize_handle_size, self.resize_handle_size))
         return handles
-    
+
     def draw_resize_handles(self):
         if not self.rect_item:
             return
-        
+
         self.clear_resize_handles()
-        
+
         rect = self.rect_item.rect()
         handles = self.create_resize_handles(rect)
-        
+
         for handle_rect in handles:
             handle = self.scene.addRect(handle_rect, QPen(Qt.GlobalColor.white), Qt.GlobalColor.black)
             self.resize_handles.append(handle)
-    
+
     def get_handle_at(self, pos):
         for i, handle in enumerate(self.resize_handles):
             if handle.sceneBoundingRect().contains(pos):
                 return i
         return None
-    
+
     def is_point_in_video(self, point):
         if not self.video_pixmap_item.pixmap():
             return False
@@ -153,7 +171,20 @@ class VideoGraphicsView(QGraphicsView):
         if not self.editing_mode and not self.new_annotation_mode:
             return
 
+        # Polygon drawing mode
         if event.button() == Qt.MouseButton.LeftButton:
+            if self.polygon_mode:
+                self.current_polygon_points.append(scene_pos)
+                if len(self.current_polygon_points) > 1:
+                    if self.polygon_item:
+                        self.scene.removeItem(self.polygon_item)
+                    polygon = QPolygonF(self.current_polygon_points)
+                    self.polygon_item = self.scene.addPolygon(
+                        polygon,
+                        QPen(Qt.GlobalColor.green, 2),
+                        QBrush(QColor(0, 255, 0, 50))
+                    )
+                return
             # Handle resize/move first if applicable
             if self.rect_item and self.resize_handles:
                 self.active_handle = self.get_handle_at(scene_pos)
@@ -238,9 +269,16 @@ class VideoGraphicsView(QGraphicsView):
                 self.original_rect = None
     
     def get_current_bbox(self):
+        if self.polygon_mode:
+            return None
         if not self.rect_item:
             return None
         return self.rect_item.rect()
+
+    def get_current_polygon_points(self):
+        if self.polygon_item:
+            return [(point.x(), point.y()) for point in self.polygon_item.polygon()]
+        return []
     
     def set_current_bbox(self, rect, color=Qt.GlobalColor.red, show_handles = None):
         self.clear_annotations()
