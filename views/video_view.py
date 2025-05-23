@@ -1,4 +1,4 @@
-from PyQt6.QtWidgets import QGraphicsView, QGraphicsScene, QGraphicsPixmapItem
+from PyQt6.QtWidgets import QGraphicsView, QGraphicsScene, QGraphicsPixmapItem, QMenu
 from PyQt6.QtWidgets import QGraphicsPolygonItem
 from PyQt6.QtGui import QPen, QBrush, QColor, QPainter, QPolygonF
 from PyQt6.QtCore import Qt, QRectF
@@ -213,6 +213,16 @@ class VideoGraphicsView(QGraphicsView):
                 if self.editing_mode:
                     self.rect_item.setPen(QPen(Qt.GlobalColor.yellow, 2))
                     self.draw_resize_handles()
+        elif event.button() == Qt.MouseButton.RightButton:
+            if self.polygon_item and self.polygon_item.contains(scene_pos):
+                menu = QMenu()
+                delete_action = menu.addAction("Delete Polygon")
+                selected_action = menu.exec(event.globalPosition().toPoint())
+                if selected_action == delete_action:
+                    self.scene.removeItem(self.polygon_item)
+                    self.polygon_item = None
+                    self.current_polygon_points = []
+            return
 
     def enable_drawing(self):
         """Ensure proper state for drawing new boxes"""
