@@ -879,24 +879,42 @@ class VideoAnnotatorWindow(QWidget):
                 std = np.std(self.frame_variances)
                 threshold = mean - 1.0 * std
                 print(f"Skipped blurry frame {self.current_frame} (Variance: {variance:.2f}, Threshold: {threshold:.2f})")
-                # if not self.model:
-                #     self.process_frame(frame)
-                #     self.update_controls()
                 return
 
         if self.model and self.model_class_id is not None and hasattr(self, 'selected_export_fps'):
             frame_interval = int(self.fps / self.selected_export_fps)
             if self.current_frame % frame_interval == 0:
-                results = self.model.predict(frame, imgsz=640, conf=0.25, verbose=False)
-                for r in results:
-                    for box in r.boxes:
-                        if int(box.cls) == self.model_class_id:
-                            x1, y1, x2, y2 = map(int, box.xyxy[0])
-                            bbox_width = x2 - x1
-                            bbox_height = y2 - y1
-                            bbox = BoundingBox(x1, y1, bbox_width, bbox_height, label=self.selected_class_name)
-                            self.annotations.add_keyframe(self.current_frame, [bbox])
-                            self.update_annotations_list()
+                if getattr(self, 'model_type', None) == "YOLO":
+                    results = self.model.predict(frame, imgsz=640, conf=0.25, verbose=False)
+                    for r in results:
+                        for box in r.boxes:
+                            if int(box.cls) == self.model_class_id:
+                                x1, y1, x2, y2 = map(int, box.xyxy[0])
+                                bbox_width = x2 - x1
+                                bbox_height = y2 - y1
+                                bbox = BoundingBox(x1, y1, bbox_width, bbox_height, label=self.selected_class_name)
+                                self.annotations.add_keyframe(self.current_frame, [bbox])
+                                self.update_annotations_list()
+
+                elif getattr(self, 'model_type', None) == "EfficientNet":
+                    try:
+                        input_tensor = self.preprocess_for_segmentation(frame)
+                        with torch.no_grad():
+                            output = self.model(input_tensor.to(self.device))
+                            probs = torch.sigmoid(output).squeeze().cpu().numpy()
+                            if self.model_class_id < probs.shape[0]:
+                                h, w = frame.shape[:2]
+                                class_prob = probs[self.model_class_id]
+                                class_prob_resized = cv2.resize(class_prob, (w, h), interpolation=cv2.INTER_LINEAR)
+                                class_mask = (class_prob_resized > 0.5).astype(np.uint8)
+
+                                if np.sum(class_mask) > 0:
+                                    mask = SegmentationMask(mask=class_mask, label=self.selected_class_name)
+                                    self.annotations.add_segmentation_frame(self.current_frame, [mask])
+                                    self.update_annotations_list()
+                    except Exception as e:
+                        print(f"Segmentation prediction error: {str(e)}")
+
         if self.tracker and self.tracker.is_tracking and hasattr(self, 'selected_export_fps'):
             frame_interval = int(self.fps / self.selected_export_fps)
             if self.current_frame % frame_interval == 0:
@@ -910,122 +928,6 @@ class VideoAnnotatorWindow(QWidget):
         self.process_frame(frame)
         self.update_controls()
 
-
-    # def next_frame(self):
-    #     if not self.cap or not self.cap.isOpened():
-    #         return
-    #
-    #     if self.current_frame >= self.frame_count - 1:
-    #         # Video reached the end - stop playback but don't rewind
-    #         self.timer.stop()
-    #         self.paused = True
-    #         self.update_play_button()
-    #         return
-    #
-    #     # Read frame
-    #     ret, frame = self.cap.read()
-    #     if not ret:
-    #         return
-    #
-    #     # Maintain rolling list of frame variances for dynamic blur detection
-    #     if not hasattr(self, 'frame_variances'):
-    #         self.frame_variances = []
-    #     blurry, variance = is_blurry(frame, self.frame_variances, factor=1.0)
-    #     self.frame_variances.append(variance)
-    #
-    #     # Update frame counter
-    #     self.current_frame += 1
-    #
-    #     # blurlu frameleri ekranda göster fakat anotasyon yapmadan atla
-    #     if self.skip_blurry_frames:
-    #         if blurry:
-    #             mean = np.mean(self.frame_variances)
-    #             std = np.std(self.frame_variances)
-    #             threshold = mean - 1.0 * std
-    #             print(f"Skipped blurry frame {self.current_frame} (Variance: {variance:.2f}, Threshold: {threshold:.2f})")
-    #             if not self.model:
-    #                 self.process_frame(frame)
-    #                 self.update_controls()
-    #             return
-    #
-    #     # For EfficientNet, store segmentation masks at intervals defined by selected_export_fps if set
-    #     if self.model_type == "EfficientNet" and hasattr(self, 'selected_export_fps'):
-    #         frame_interval = int(self.fps / self.selected_export_fps)
-    #         if self.current_frame % frame_interval == 0:
-    #             try:
-    #                 input_tensor = self.preprocess_for_segmentation(frame)
-    #                 with torch.no_grad():
-    #                     output = self.model(input_tensor.to(self.device))
-    #                     probs = torch.sigmoid(output).squeeze().cpu().numpy()
-    #                     class_names = ["cancer", "polyp", "myoma"]
-    #
-    #                     def mask_to_polygons(mask):
-    #                         contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    #                         polygons = []
-    #                         for contour in contours:
-    #                             if cv2.contourArea(contour) > 100:  # filter out noise
-    #                                 contour = contour.flatten().tolist()
-    #                                 if len(contour) >= 6:  # must be at least 3 points
-    #                                     polygons.append(contour)
-    #                         return polygons
-    #
-    #                     masks = []
-    #                     for i, class_name in enumerate(class_names):
-    #                         if i < probs.shape[0]:
-    #                             class_prob = probs[i]
-    #                             h, w = frame.shape[:2]
-    #                             class_prob_resized = cv2.resize(class_prob, (w, h), interpolation=cv2.INTER_LINEAR)
-    #                             class_mask = (class_prob_resized > 0.5).astype(np.uint8) * 255
-    #
-    #                             polygons = mask_to_polygons(class_mask)
-    #                             valid_polygons = [p for p in polygons if len(p) >= 6]
-    #                             # Group all valid polygons for this class into one annotation (COCO-style)
-    #                             if valid_polygons:
-    #                                 all_points = np.concatenate([np.array(p).reshape(-1, 2) for p in valid_polygons])
-    #                                 x, y, bw, bh = cv2.boundingRect(all_points.astype(np.int32))
-    #                                 area = float(np.sum([cv2.contourArea(np.array(p).reshape(-1, 2)) for p in valid_polygons]))
-    #
-    #                                 mask_obj = SegmentationMask(
-    #                                     mask=class_mask,
-    #                                     label=class_name,
-    #                                     segmentation=valid_polygons,  # multiple polygons for one instance
-    #                                     bbox=[x, y, bw, bh],
-    #                                     area=area,
-    #                                     category_id=i + 1
-    #                                 )
-    #                                 masks.append(mask_obj)
-    #
-    #                     self.annotations.add_segmentation_frame(self.current_frame, masks)
-    #                     self.update_annotations_list()
-    #             except Exception as e:
-    #                 print(f"Segmentation prediction error: {str(e)}")
-    #
-    #     # For YOLO, store bounding boxes at regular intervals if export FPS is set
-    #     elif self.model_type == "YOLO" and hasattr(self, 'selected_export_fps'):
-    #         frame_interval = int(self.fps / self.selected_export_fps)
-    #         if self.current_frame % frame_interval == 0:
-    #             results = self.model.predict(frame, imgsz=640, conf=0.25, verbose=False)
-    #             for r in results:
-    #                 for box in r.boxes:
-    #                     if int(box.cls) == self.model_class_id:
-    #                         x1, y1, x2, y2 = map(int, box.xyxy[0])
-    #                         bbox_width = x2 - x1
-    #                         bbox_height = y2 - y1
-    #                         bbox = BoundingBox(x1, y1, bbox_width, bbox_height, label=self.selected_class_name)
-    #                         self.annotations.add_keyframe(self.current_frame, [bbox])
-    #                         self.update_annotations_list()
-    #     if self.tracker and self.tracker.is_tracking and hasattr(self, 'selected_export_fps'):
-    #         frame_interval = int(self.fps / self.selected_export_fps)
-    #         if self.current_frame % frame_interval == 0:
-    #             last_bbox = self.tracker.get_last_bbox() if hasattr(self.tracker, "get_last_bbox") else None
-    #             if last_bbox:
-    #                 x, y, w, h = map(int, last_bbox)
-    #                 bbox = BoundingBox(x, y, w, h, label=self.first_label)
-    #                 self.annotations.add_keyframe(self.current_frame, [bbox])
-    #                 self.update_annotations_list()
-    #
-    #     self.process_frame(frame)
-    #     self.update_controls()
 
     def prev_frame(self):
         if not self.cap or self.current_frame <= 0:
@@ -1182,7 +1084,9 @@ class VideoAnnotatorWindow(QWidget):
                         print("\nSegmentation Results:")
                         for i, class_name in enumerate(class_names):
                             prob = float(np.mean(probs[i]))
-                            class_mask = (probs[i] > 0.5).astype(np.uint8)
+                            # video karesinin boyutuna boyutlandır
+                            class_prob_resized = cv2.resize(probs[i], (frame.shape[1], frame.shape[0]), interpolation=cv2.INTER_LINEAR)
+                            class_mask = (class_prob_resized > 0.5).astype(np.uint8)
                             mask_area = np.sum(class_mask)
                             total_pixels = class_mask.size
                             mask_percentage = (mask_area / total_pixels) * 100
@@ -1212,10 +1116,10 @@ class VideoAnnotatorWindow(QWidget):
                             class_mask = (class_prob_resized > 0.5).astype(np.uint8)
 
                             class_colors = [
-                                [0, 0, 0],        # Background
-                                [0, 255, 0],      # Cancer, gren
-                                [0, 0, 255],     # Myoma, blue
-                                [255, 0, 0]     # Polyp, red
+                                [0, 0, 0],     # Background
+                                [0, 255, 0],   # Cancer, green
+                                [0, 0, 255],   # Polyp, red
+                                [255, 0, 0]    # Myoma, blue
                             ]
 
                             overlay = frame.copy()
@@ -1254,14 +1158,30 @@ class VideoAnnotatorWindow(QWidget):
                         show_handles=show_handles
                     )
 
+    # def preprocess_for_segmentation(self, frame):
+    #     # Convert to RGB and resize
+    #     frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+    #     frame = cv2.resize(frame, (512, 512))  # Adjust size to match model input
+    #
+    #     # Normalize and convert to tensor
+    #     frame = frame.astype('float32') / 255.0
+    #     frame = torch.from_numpy(frame).permute(2, 0, 1).unsqueeze(0)  # [1, 3, H, W]
+    #
+    #     return frame
+
     def preprocess_for_segmentation(self, frame):
         # Convert to RGB and resize
         frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-        frame = cv2.resize(frame, (512, 512))  # Adjust size to match model input
+        frame = cv2.resize(frame, (640, 640))
 
-        # Normalize and convert to tensor
+        # Normalize using ImageNet mean and std
         frame = frame.astype('float32') / 255.0
-        frame = torch.from_numpy(frame).permute(2, 0, 1).unsqueeze(0)  # [1, 3, H, W]
+        mean = np.array([0.485, 0.456, 0.406])
+        std = np.array([0.229, 0.224, 0.225])
+        frame = (frame - mean) / std
+
+        # Convert to tensor
+        frame = torch.from_numpy(frame).permute(2, 0, 1).unsqueeze(0).float()
 
         return frame
 
@@ -1611,6 +1531,8 @@ class VideoAnnotatorWindow(QWidget):
                 model.load_state_dict(checkpoint['model_state_dict'])
                 model.to(device)
                 model.eval()
+
+
 
                 self.device = device
                 class_names = ["cancer", "myoma", "polyp"]
