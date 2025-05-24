@@ -156,15 +156,16 @@ class VideoAnnotatorWindow(QWidget):
         sidebar_layout.setContentsMargins(0, 10, 0, 10)
         sidebar_layout.setSpacing(25)
 
+        icon_path = Path(__file__).parent.parent / "icons"
     # Action buttons (Load, Annotate, etc.)
         action_buttons = [
-            (self.controls.load_btn, "icons/loadVideo.png", "Load Video"),
-            (self.controls.add_keyframe_btn, "icons/annotateFrame.png", "Annotate Frame"),
-            (self.controls.init_tracker_btn, "icons/startTracking.png", "Start Tracking"),
-            (self.controls.edit_bbox_btn, "icons/editBBox.png", "Edit BBox"),
-            (self.controls.interpolate_btn, "icons/interpolate.png", "Interpolate"),
-            (self.controls.export_coco_btn, "icons/exportCoco.png", "Export Annotations"),
-            (self.controls.use_pretrained_model_btn, "icons/use_pretrained_model.png", "Pre-trained Model"),
+            (self.controls.load_btn, str(icon_path / "loadVideo.png"), "Load Video"),
+            (self.controls.add_keyframe_btn, str(icon_path / "annotateFrame.png"), "Annotate Frame"),
+            (self.controls.init_tracker_btn, str(icon_path / "startTracking.png"), "Start Tracking"),
+            (self.controls.edit_bbox_btn, str(icon_path / "editBBox.png"), "Edit BBox"),
+            (self.controls.interpolate_btn, str(icon_path / "interpolate.png"), "Interpolate"),
+            (self.controls.export_coco_btn, str(icon_path / "exportCoco.png"), "Export Annotations"),
+            (self.controls.use_pretrained_model_btn, str(icon_path / "use_pretrained_model.png"), "Pre-trained Model"),
         ]
 
         for btn, icon_path, text in action_buttons:
@@ -908,6 +909,11 @@ class VideoAnnotatorWindow(QWidget):
                                 class_prob_resized = cv2.resize(class_prob, (w, h), interpolation=cv2.INTER_LINEAR)
                                 class_mask = (class_prob_resized > 0.5).astype(np.uint8)
 
+                                selected_frame = int(self.controls.frame_input.text()) if self.controls.frame_input.text() else -1
+                                if self.current_frame == selected_frame and np.sum(class_mask) > 0:
+                                    print(f"Skipping frame {self.current_frame} since there is no annotation.")
+
+
                                 if np.sum(class_mask) > 0:
                                     mask = SegmentationMask(mask=class_mask, label=self.selected_class_name)
                                     self.annotations.add_segmentation_frame(self.current_frame, [mask])
@@ -1078,7 +1084,7 @@ class VideoAnnotatorWindow(QWidget):
                     with torch.no_grad():
                         output = self.model(input_tensor.to(self.device))
                         probs = torch.sigmoid(output).squeeze().cpu().numpy()
-                        class_names = ["cancer", "polyp", "myoma"]
+                        class_names = ["cancer", "myoma", "polyp"]
 
                         # Print detailed segmentation information
                         print("\nSegmentation Results:")
@@ -1517,8 +1523,8 @@ class VideoAnnotatorWindow(QWidget):
                     classes=4  # cancer, polyp, myoma
                 )
 
-                # Let user select the checkpoint file
-                checkpoint_path = "efficientnet/efficientnet_unet_best_model.pth"
+                efficientNet_path = Path(__file__).parent.parent / "efficientnet"
+                checkpoint_path = str(efficientNet_path / "efficientnet_unet_best_model.pth")
 
                 if not checkpoint_path:
                     return
@@ -1531,8 +1537,6 @@ class VideoAnnotatorWindow(QWidget):
                 model.load_state_dict(checkpoint['model_state_dict'])
                 model.to(device)
                 model.eval()
-
-
 
                 self.device = device
                 class_names = ["cancer", "myoma", "polyp"]
