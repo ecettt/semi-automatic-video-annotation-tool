@@ -95,7 +95,7 @@ class VideoAnnotatorWindow(QWidget):
         # Video properties
         self.cap = None
         self.frame_count = 0
-        self.skip_blurry_frames = True
+        self.skip_blurry_frames = False
         self.current_frame = 0
         self.fps = 30
         self.paused = True
@@ -710,6 +710,14 @@ class VideoAnnotatorWindow(QWidget):
         self.video_path = file_name
 
         if file_name:
+            skip_blur_msg = QMessageBox.question(
+                self,
+                "Skip Blurry Frames",
+                "Do you want to skip blurry frames during playback?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+            )
+            self.skip_blurry_frames = skip_blur_msg == QMessageBox.StandardButton.Yes
+
             # Stop any existing playback
             self.timer.stop()
             self.paused = True
@@ -871,9 +879,9 @@ class VideoAnnotatorWindow(QWidget):
                 std = np.std(self.frame_variances)
                 threshold = mean - 1.0 * std
                 print(f"Skipped blurry frame {self.current_frame} (Variance: {variance:.2f}, Threshold: {threshold:.2f})")
-                if not self.model:
-                    self.process_frame(frame)
-                    self.update_controls()
+                # if not self.model:
+                #     self.process_frame(frame)
+                #     self.update_controls()
                 return
 
         if self.model and self.model_class_id is not None and hasattr(self, 'selected_export_fps'):
@@ -1633,7 +1641,6 @@ class VideoAnnotatorWindow(QWidget):
                 self.show_popup("Failed to load video file", 2000)
                 return
 
-            # Prompt whether to skip blurry frames
             skip_blur_msg = QMessageBox.question(
                 self,
                 "Skip Blurry Frames",
