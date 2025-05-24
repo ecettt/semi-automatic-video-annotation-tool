@@ -3,6 +3,7 @@ import os
 import json
 import cv2
 from datetime import datetime
+import numpy as np
 
 def export_to_coco(annotations, video_path, video_width, video_height, export_path, show_popup=None):
     coco_data = {
@@ -72,13 +73,27 @@ def export_to_coco(annotations, video_path, video_width, video_height, export_pa
 
             if frame_idx in annotations.segmentation_keyframes:
                 for mask in annotations.segmentation_keyframes[frame_idx]:
+                    binary_mask = mask.mask
+                    contours, _ = cv2.findContours(binary_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+                    polygons = []
+                    for contour in contours:
+                        if contour.size >= 6:
+                            polygon = contour.flatten().tolist()
+                            polygons.append(polygon)
+
+                    if not polygons:
+                        continue  # Skip if no valid polygons
+
+                    x, y, w, h = cv2.boundingRect(binary_mask)
+                    area = float(np.sum(binary_mask))
+
                     coco_data["annotations"].append({
                         "id": ann_id,
                         "image_id": frame_idx,
                         "category_id": label_map[mask.label],
-                        "segmentation": mask.segmentation if mask.segmentation else [],
-                        "bbox": mask.bbox if mask.bbox else [0, 0, 0, 0],
-                        "area": mask.area if mask.area else 0,
+                        "segmentation": polygons,
+                        "bbox": [x, y, w, h],
+                        "area": area,
                         "iscrowd": 0
                     })
                     ann_id += 1
