@@ -100,12 +100,17 @@ def export_to_coco(annotations, video_path, video_width, video_height, export_pa
 
             if frame_idx in annotations.polygon_keyframes:
                 for polygon in annotations.polygon_keyframes[frame_idx]:
+                    if len(polygon.points) < 3:
+                        continue
                     segmentation = [coord for point in polygon.points for coord in point]
+                    if len(segmentation) < 6:
+                        continue
                     x_coords = [pt[0] for pt in polygon.points]
                     y_coords = [pt[1] for pt in polygon.points]
                     x_min, y_min = min(x_coords), min(y_coords)
                     width, height = max(x_coords) - x_min, max(y_coords) - y_min
-                    area = width * height
+                    contour = np.array(polygon.points, dtype=np.int32)
+                    area = float(cv2.contourArea(contour))
 
                     coco_data["annotations"].append({
                         "id": ann_id,
