@@ -158,13 +158,13 @@ class VideoAnnotatorWindow(QWidget):
 
     # Action buttons (Load, Annotate, etc.)
         action_buttons = [
-            (self.controls.load_btn, "/Users/ecetipici/fyp/icons/loadVideo.png", "Load Video"),
-            (self.controls.add_keyframe_btn, "/Users/ecetipici/fyp/icons/annotateFrame.png", "Annotate Frame"),
-            (self.controls.init_tracker_btn, "/Users/ecetipici/fyp/icons/startTracking.png", "Start Tracking"),
-            (self.controls.edit_bbox_btn, "/Users/ecetipici/fyp/icons/editBBox.png", "Edit BBox"),
-            (self.controls.interpolate_btn, "/Users/ecetipici/fyp/icons/interpolate.png", "Interpolate"),
-            (self.controls.export_coco_btn, "/Users/ecetipici/fyp/icons/exportCoco.png", "Export Annotations"),
-            (self.controls.use_pretrained_model_btn, "/Users/ecetipici/fyp/icons/use_pretrained_model.png", "Pre-trained Model"),
+            (self.controls.load_btn, "icons/loadVideo.png", "Load Video"),
+            (self.controls.add_keyframe_btn, "icons/annotateFrame.png", "Annotate Frame"),
+            (self.controls.init_tracker_btn, "icons/startTracking.png", "Start Tracking"),
+            (self.controls.edit_bbox_btn, "icons/editBBox.png", "Edit BBox"),
+            (self.controls.interpolate_btn, "icons/interpolate.png", "Interpolate"),
+            (self.controls.export_coco_btn, "icons/exportCoco.png", "Export Annotations"),
+            (self.controls.use_pretrained_model_btn, "icons/use_pretrained_model.png", "Pre-trained Model"),
         ]
 
         for btn, icon_path, text in action_buttons:
@@ -1598,7 +1598,7 @@ class VideoAnnotatorWindow(QWidget):
                 )
 
                 # Let user select the checkpoint file
-                checkpoint_path = "/Users/ecetipici/fyp/efficientnet/efficientnet_unet_best_model.pth";
+                checkpoint_path = "efficientnet/efficientnet_unet_best_model.pth"
 
                 if not checkpoint_path:
                     return
