@@ -702,6 +702,14 @@ class VideoAnnotatorWindow(QWidget):
             elif response == QMessageBox.StandardButton.Yes:
                 self.export_annotations_trigger()
 
+            # Clear model and related state
+            self.model = None
+            self.model_type = None
+            self.model_class_id = None
+            self.selected_class_name = None
+            if hasattr(self, 'selected_export_fps'):
+                del self.selected_export_fps
+
             # Clear current annotations
             self.annotations = VideoAnnotations()
             self.annotations_list.clear()
@@ -1510,6 +1518,30 @@ class VideoAnnotatorWindow(QWidget):
 
         if not ok:
             return
+        
+        if self.cap and self.annotations.keyframes:
+            confirm_box = QMessageBox(self)
+            confirm_box.setIcon(QMessageBox.Icon.Warning)
+            confirm_box.setWindowTitle("Export Annotations?")
+            confirm_box.setText("You have unsaved annotations from the previous video. Do you want to export them before proceeding?\nIf not, they will be lost.")
+            confirm_box.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No | QMessageBox.StandardButton.Cancel)
+            response = confirm_box.exec()
+            if response == QMessageBox.StandardButton.Cancel:
+                return
+            elif response == QMessageBox.StandardButton.Yes:
+                self.export_annotations_trigger()
+
+        # Clear previous annotations and model state
+        self.model = None
+        self.model_type = None
+        self.model_class_id = None
+        self.selected_class_name = None
+        self.annotations = VideoAnnotations()
+        self.annotations_list.clear()
+        self.video_view.clear_annotations()
+        self.video_view.set_video_frame(QPixmap())
+        if hasattr(self, 'selected_export_fps'):
+            del self.selected_export_fps
 
         if model_type == "YOLO":
             model = YOLO('yolo11n.pt')
@@ -1575,7 +1607,6 @@ class VideoAnnotatorWindow(QWidget):
             )
             self.skip_blurry_frames = skip_blur_msg == QMessageBox.StandardButton.Yes
 
-
             self.frame_count = int(self.cap.get(cv2.CAP_PROP_FRAME_COUNT))
             self.fps = int(self.cap.get(cv2.CAP_PROP_FPS))
 
@@ -1587,7 +1618,6 @@ class VideoAnnotatorWindow(QWidget):
             self.current_frame = 0
 
             self.timer.setInterval(int(1000 / self.fps) if self.fps > 0 else 33)
-
 
             self.cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
             ret, frame = self.cap.read()
