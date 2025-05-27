@@ -176,3 +176,4 @@ cython_debug/
 .DS_Store
 *.pth
 yolo11n.pt
+views/yolo11n-seg.pt
