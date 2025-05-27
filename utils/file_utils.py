@@ -242,7 +242,7 @@ def export_to_pascal_voc(annotations, video_path, export_path, show_popup=None):
             show_popup("Failed to open video file", 2000)
         return
 
-    has_annotations = sorted(set(annotations.keyframes.keys()) | set(annotations.segmentation_keyframes.keys()))
+    has_annotations = sorted(set(annotations.keyframes.keys()))
 
     for frame_number in has_annotations:
         cap.set(cv2.CAP_PROP_POS_FRAMES, frame_number)
@@ -285,29 +285,7 @@ def export_to_pascal_voc(annotations, video_path, export_path, show_popup=None):
         </bndbox>
     </object>
 """
-        # Add segmentation mask annotations (converted to polygons)
-        if frame_number in annotations.segmentation_keyframes:
-            for mask in annotations.segmentation_keyframes[frame_number]:
-                binary_mask = mask.mask
-                contours, _ = cv2.findContours(binary_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-                for contour in contours:
-                    if contour.shape[0] < 3:
-                        continue
-                    x, y, w, h = cv2.boundingRect(contour)
-                    xml_content += f"""
-    <object>
-        <name>{mask.label}</name>
-        <pose>Unspecified</pose>
-        <truncated>0</truncated>
-        <difficult>0</difficult>
-        <bndbox>
-            <xmin>{int(x)}</xmin>
-            <ymin>{int(y)}</ymin>
-            <xmax>{int(x + w)}</xmax>
-            <ymax>{int(y + h)}</ymax>
-        </bndbox>
-    </object>
-"""
+
 
         xml_content += "</annotation>"
 
