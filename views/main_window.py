@@ -10,6 +10,8 @@ import numpy as np
 
 import json
 
+from ultralytics.solutions import InstanceSegmentation
+
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 from PyQt6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QStyle, QFileDialog, QLabel, QSplitter, QListWidget, \
@@ -912,7 +914,17 @@ class VideoAnnotatorWindow(QWidget):
                                 bbox = BoundingBox(x1, y1, bbox_width, bbox_height, label=self.selected_class_name)
                                 self.annotations.add_keyframe(self.current_frame, [bbox])
                                 self.update_annotations_list()
-
+                elif getattr(self, 'model_type', None) == "YOLO-Seg":
+                    results = self.model.predict(frame, imgsz=640, conf=0.25, verbose=False)
+                    for r in results:
+                        if r.masks is not None:
+                            for mask, cls_id in zip(r.masks.data, r.boxes.cls):
+                                if int(cls_id) == self.model_class_id:
+                                    binary_mask = mask.cpu().numpy().astype(np.uint8)
+                                    resized_mask = cv2.resize(binary_mask, (frame.shape[1], frame.shape[0]), interpolation=cv2.INTER_NEAREST)
+                                    segmentation = SegmentationMask(mask=resized_mask, label=self.selected_class_name)
+                                    self.annotations.add_segmentation_frame(self.current_frame, [segmentation])
+                                    self.update_annotations_list()
                 elif getattr(self, 'model_type', None) == "EfficientNet":
                     try:
                         input_tensor = self.preprocess_for_segmentation(frame)
@@ -928,7 +940,6 @@ class VideoAnnotatorWindow(QWidget):
                                 selected_frame = int(self.controls.frame_input.text()) if self.controls.frame_input.text() else -1
                                 if self.current_frame == selected_frame and np.sum(class_mask) > 0:
                                     print(f"Skipping frame {self.current_frame} since there is no annotation.")
-
 
                                 if np.sum(class_mask) > 0:
                                     mask = SegmentationMask(mask=class_mask, label=self.selected_class_name)
@@ -1093,6 +1104,28 @@ class VideoAnnotatorWindow(QWidget):
                                 Qt.GlobalColor.green,
                                 show_handles=False,
                             )
+
+            elif self.model_type == "YOLO-Seg":
+                results = self.model.predict(frame, imgsz=640, conf=0.25, verbose=False)
+                overlay = frame.copy()
+                colored_mask = np.zeros_like(frame)
+
+                for r in results:
+                    if r.masks is not None:
+                        for mask, cls_id in zip(r.masks.data, r.boxes.cls):
+                            if int(cls_id) == self.model_class_id:
+                                binary_mask = mask.cpu().numpy().astype(np.uint8)
+                                color = (0, 255, 0)  # Green
+                                resized_mask = cv2.resize(binary_mask, (frame.shape[1], frame.shape[0]),interpolation=cv2.INTER_NEAREST)
+                                colored_mask[resized_mask > 0] = color
+
+                alpha = 0.6
+                blended = cv2.addWeighted(overlay, 1.0, colored_mask, alpha, 0)
+                frame_rgb = cv2.cvtColor(blended, cv2.COLOR_BGR2RGB)
+                q_img = QImage(frame_rgb.data, frame_rgb.shape[1], frame_rgb.shape[0],
+                               frame_rgb.shape[1] * 3, QImage.Format.Format_RGB888)
+                self.video_view.set_video_frame(QPixmap.fromImage(q_img))
+                return
             else:
                 try:
                     input_tensor = self.preprocess_for_segmentation(frame)
@@ -1519,7 +1552,7 @@ class VideoAnnotatorWindow(QWidget):
             self,
             "Select Model Type",
             "Choose the model you want to use:",
-            ["YOLO", "EfficientNet"],
+            ["YOLO", "YOLO-Seg", "EfficientNet"],
             0,
             False
         )
@@ -1554,6 +1587,10 @@ class VideoAnnotatorWindow(QWidget):
         if model_type == "YOLO":
             model = YOLO('yolo11n.pt')
             class_names = list(model.names.values())
+        elif model_type == "YOLO-Seg":
+            # model = InstanceSegmentation(model="yolo11n-seg.pt", show=False)
+            model = YOLO("yolo11n-seg.pt")
+            class_names = list(model.model.names.values())
         else:
             try:
                 model = smp.Unet(
@@ -1594,6 +1631,8 @@ class VideoAnnotatorWindow(QWidget):
             self.model_type = model_type
 
             if model_type == "YOLO":
+                self.model_class_id = [k for k, v in model.names.items() if v == selected_class][0]
+            elif model_type == "YOLO-Seg":
                 self.model_class_id = [k for k, v in model.names.items() if v == selected_class][0]
             else:
                 self.model_class_id = class_names.index(selected_class)
