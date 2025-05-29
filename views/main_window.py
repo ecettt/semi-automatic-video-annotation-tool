@@ -382,10 +382,18 @@ class VideoAnnotatorWindow(QWidget):
 
         if action == delete_action:
             frame_num = item.data(Qt.ItemDataRole.UserRole)
+            deleted = False
             if frame_num in self.annotations.keyframes:
                 del self.annotations.keyframes[frame_num]
+                deleted = True
+            if frame_num in self.annotations.polygon_keyframes:
+                del self.annotations.polygon_keyframes[frame_num]
+                deleted = True
+            if frame_num in self.annotations.segmentation_keyframes:
+                del self.annotations.segmentation_keyframes[frame_num]
+                deleted = True
+            if deleted:
                 self.update_annotations_list()
-                # If we're on this frame, clear the display
                 if self.current_frame == frame_num:
                     self.video_view.clear_annotations()
         elif action == edit_action:
@@ -1722,5 +1730,10 @@ class VideoAnnotatorWindow(QWidget):
     def on_drawing_mode_changed(self, mode):
         if mode == "Polygon":
             self.video_view.enable_polygon_mode(True)
+            self.video_view.clear_current_bbox()
+            self.video_view.clear_resize_handles()
         else:
             self.video_view.enable_polygon_mode(False)
+            self.video_view.clear_drawn_polygon()
+            self.video_view.polygon_item = None
+            self.video_view.set_new_annotation_mode(True)
