@@ -965,6 +965,17 @@ class VideoAnnotatorWindow(QWidget):
                     bbox = BoundingBox(x, y, w, h, label=self.first_label)
                     self.annotations.add_keyframe(self.current_frame, [bbox])
                     self.update_annotations_list()
+        # Handle interpolation-based annotation
+        if self.interpolation_active and hasattr(self, 'selected_export_fps'):
+            frame_interval = max(1, int(self.fps / self.selected_export_fps))
+            if self.current_frame % frame_interval == 0:
+                interpolated_boxes = self.annotations.interpolated_frames.get(self.current_frame, [])
+                if interpolated_boxes:
+                    if self.current_frame not in self.annotations.keyframes:
+                        self.annotations.keyframes[self.current_frame] = interpolated_boxes
+                    else:
+                        self.annotations.keyframes[self.current_frame].extend(interpolated_boxes)
+                    self.update_annotations_list()
 
         self.process_frame(frame)
         self.update_controls()
@@ -1012,32 +1023,23 @@ class VideoAnnotatorWindow(QWidget):
             self.annotations._update_interpolations()
             self.show_popup(f"Interpolated between {len(self.annotations.keyframes)} keyframes", 2000)
 
-            # Update display with interpolated boxes
-            self.cap.set(cv2.CAP_PROP_POS_FRAMES, current_pos)
+            if not self.prompt_user_for_fps_and_confirmation():
+                return
+
+
+            self.current_frame = 0
+            self.cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+            self.controls.slider.setValue(0)
+            self.paused = False
+            self.timer.start()
+            self.update_play_button()
+
+            self.cap.set(cv2.CAP_PROP_POS_FRAMES, self.current_frame)
             ret, frame = self.cap.read()
             if ret:
                 self.process_frame(frame)
                 self.interpolation_active = True
 
-
-                # Force redraw of all annotations
-                # bboxes = self.annotations.interpolated_frames.get(current_pos)
-                # if bboxes:
-                #     video_rect = self.video_view.video_pixmap_item.sceneBoundingRect()
-                #     scale_x = video_rect.width() / frame.shape[1]
-                #     scale_y = video_rect.height() / frame.shape[0]
-                #
-                #     for bbox in bboxes:
-                #         scene_x = video_rect.x() + bbox.x * scale_x
-                #         scene_y = video_rect.y() + bbox.y * scale_y
-                #         scene_w = bbox.width * scale_x
-                #         scene_h = bbox.height * scale_y
-                #
-                #         self.video_view.set_current_bbox(
-                #             QRectF(scene_x, scene_y, scene_w, scene_h),
-                #             Qt.GlobalColor.yellow,
-                #             show_handles=False
-                #         )
         except Exception as e:
             self.show_popup(f"Interpolation error: {str(e)}", 3000)
             print(f"Interpolation error: {str(e)}")

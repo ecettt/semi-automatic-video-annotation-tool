@@ -39,9 +39,9 @@ class PolygonAnnotation:
 class VideoAnnotations:
     def __init__(self):
         self.keyframes: Dict[int, List[BoundingBox]] = {}
-        self.segmentation_keyframes: Dict[int, List[SegmentationMask]] = {}  # new
+        self.segmentation_keyframes: Dict[int, List[SegmentationMask]] = {}
         self.polygon_keyframes: Dict[int, List[PolygonAnnotation]] = {}
-        self.current_label = ""  # Default label
+        self.current_label = ""
         self.interpolated_frames: Dict[int, List[BoundingBox]] = {}
         self.tracked_frames: Dict[int, List[BoundingBox]] = {}
 
