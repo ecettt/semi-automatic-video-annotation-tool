@@ -7,6 +7,9 @@ import segmentation_models_pytorch as smp
 import torch
 from ultralytics import YOLO
 import numpy as np
+from collections import deque
+
+BLUR_WINDOW_SIZE = 20
 
 import json
 
@@ -60,11 +63,12 @@ class FilteredClassDialog(QDialog):
 def is_blurry(image, global_variances=None, factor=1.0):
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
     variance = cv2.Laplacian(gray, cv2.CV_64F).var()
-    if global_variances is None or len(global_variances) < 2:
-        return variance < 5.0, variance  # fallback
-    mean = np.mean(global_variances)
-    std = np.std(global_variances)
+
+    window = list(global_variances)[-BLUR_WINDOW_SIZE:]
+    mean = np.mean(window)
+    std = np.std(window)
     threshold = mean - factor * std
+
     return variance < threshold, variance
 
 class VideoAnnotatorWindow(QWidget):
@@ -97,7 +101,7 @@ class VideoAnnotatorWindow(QWidget):
         # Video properties
         self.cap = None
         self.frame_count = 0
-        self.skip_blurry_frames = False
+        self.skip_blurskip_blurry_frames = False
         self.current_frame = 0
         self.fps = 30
         self.paused = True
@@ -893,19 +897,20 @@ class VideoAnnotatorWindow(QWidget):
 
         # Maintain rolling list of frame variances for dynamic blur detection
         if not hasattr(self, 'frame_variances'):
-            self.frame_variances = []
+            self.frame_variances = deque(maxlen=BLUR_WINDOW_SIZE)
         blurry, variance = is_blurry(frame, self.frame_variances, factor=1.0)
         self.frame_variances.append(variance)
 
         # Update frame counter
-        self.current_frame += 1
+        # self.current_frame += 1
 
-        if self.skip_blurry_frames:
+        if self.skip_blurry_frames and len(self.frame_variances) >= BLUR_WINDOW_SIZE:
             if blurry:
                 mean = np.mean(self.frame_variances)
                 std = np.std(self.frame_variances)
                 threshold = mean - 1.0 * std
                 print(f"Skipped blurry frame {self.current_frame} (Variance: {variance:.2f}, Threshold: {threshold:.2f})")
+                self.current_frame += 1
                 return
 
         if self.model and self.model_class_id is not None and hasattr(self, 'selected_export_fps'):
@@ -939,17 +944,18 @@ class VideoAnnotatorWindow(QWidget):
                         with torch.no_grad():
                             output = self.model(input_tensor.to(self.device))
                             probs = torch.sigmoid(output).squeeze().cpu().numpy()
+
                             if self.model_class_id < probs.shape[0]:
                                 h, w = frame.shape[:2]
                                 class_prob = probs[self.model_class_id]
                                 class_prob_resized = cv2.resize(class_prob, (w, h), interpolation=cv2.INTER_LINEAR)
                                 class_mask = (class_prob_resized > 0.5).astype(np.uint8)
 
-                                selected_frame = int(self.controls.frame_input.text()) if self.controls.frame_input.text() else -1
-                                if self.current_frame == selected_frame and np.sum(class_mask) > 0:
-                                    print(f"Skipping frame {self.current_frame} since there is no annotation.")
-
-                                if np.sum(class_mask) > 0:
+                                # selected_frame = int(self.controls.frame_input.text()) if self.controls.frame_input.text() else -1
+                                mask_area = np.sum(class_mask)
+                                if mask_area < 50:
+                                    print(f"Skipping frame {self.current_frame} — insignificant mask area ({mask_area} pixels).")
+                                else:
                                     mask = SegmentationMask(mask=class_mask, label=self.selected_class_name)
                                     self.annotations.add_segmentation_frame(self.current_frame, [mask])
                                     self.update_annotations_list()
@@ -979,6 +985,8 @@ class VideoAnnotatorWindow(QWidget):
 
         self.process_frame(frame)
         self.update_controls()
+
+        self.current_frame += 1
 
 
     def prev_frame(self):
@@ -1143,28 +1151,27 @@ class VideoAnnotatorWindow(QWidget):
                     with torch.no_grad():
                         output = self.model(input_tensor.to(self.device))
                         probs = torch.sigmoid(output).squeeze().cpu().numpy()
-                        class_names = ["cancer", "myoma", "polyp"]
+                        class_names = ["background", "cancer", "myoma", "polyp"]
 
                         # Print detailed segmentation information
-                        print("\nSegmentation Results:")
+                        # print("\nSegmentation Results:")
                         for i, class_name in enumerate(class_names):
                             prob = float(np.mean(probs[i]))
-                            # video karesinin boyutuna boyutlandır
                             class_prob_resized = cv2.resize(probs[i], (frame.shape[1], frame.shape[0]), interpolation=cv2.INTER_LINEAR)
                             class_mask = (class_prob_resized > 0.5).astype(np.uint8)
                             mask_area = np.sum(class_mask)
                             total_pixels = class_mask.size
                             mask_percentage = (mask_area / total_pixels) * 100
 
-                            print(f"\nClass: {class_name}")
-                            print(f"  Probability: {prob * 100:.2f}%")
-                            print(f"  Mask Area: {mask_area} pixels")
-                            print(f"  Mask Coverage: {mask_percentage:.2f}%")
-                            print(f"  Mask Shape: {class_mask.shape}")
+                            # print(f"\nClass: {class_name}")
+                            # print(f"  Probability: {prob * 100:.2f}%")
+                            # print(f"  Mask Area: {mask_area} pixels")
+                            # print(f"  Mask Coverage: {mask_percentage:.2f}%")
+                            # print(f"  Mask Shape: {class_mask.shape}")
 
                             # Find connected components to detect number of instances
                             num_labels, labels = cv2.connectedComponents(class_mask)
-                            print(f"  Number of instances: {num_labels - 1}")
+                            # print(f"  Number of instances: {num_labels - 1}")
 
                             # Calculate bounding box for the mask
                             if mask_area > 0:
@@ -1172,7 +1179,7 @@ class VideoAnnotatorWindow(QWidget):
                                 x_min, x_max = np.min(x), np.max(x)
                                 y_min, y_max = np.min(y), np.max(y)
                                 bbox = (x_min, y_min, x_max - x_min, y_max - y_min)
-                                print(f"  Bounding Box: {bbox}")
+                                # print(f"  Bounding Box: {bbox}")
 
                         if self.model_class_id is not None and self.model_class_id < probs.shape[0]:
                             h, w = frame.shape[:2]
@@ -1183,8 +1190,9 @@ class VideoAnnotatorWindow(QWidget):
                             class_colors = [
                                 [0, 0, 0],     # Background
                                 [0, 255, 0],   # Cancer, green
-                                [0, 0, 255],   # Polyp, red
-                                [255, 0, 0]    # Myoma, blue
+                                [255, 0, 0],   # Myoma, blue
+                                [0, 0, 255]    # Polyp, red
+
                             ]
 
                             overlay = frame.copy()
@@ -1222,17 +1230,6 @@ class VideoAnnotatorWindow(QWidget):
                         Qt.GlobalColor.green,
                         show_handles=show_handles
                     )
-
-    # def preprocess_for_segmentation(self, frame):
-    #     # Convert to RGB and resize
-    #     frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-    #     frame = cv2.resize(frame, (512, 512))  # Adjust size to match model input
-    #
-    #     # Normalize and convert to tensor
-    #     frame = frame.astype('float32') / 255.0
-    #     frame = torch.from_numpy(frame).permute(2, 0, 1).unsqueeze(0)  # [1, 3, H, W]
-    #
-    #     return frame
 
     def preprocess_for_segmentation(self, frame):
         # Convert to RGB and resize
@@ -1620,20 +1617,26 @@ class VideoAnnotatorWindow(QWidget):
                 device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
                 checkpoint = torch.load(checkpoint_path, map_location=device)
 
-                # Load model weights
-                model.load_state_dict(checkpoint['model_state_dict'])
+                if 'model_state_dict' in checkpoint:
+                    # Load model weights
+                    model.load_state_dict(checkpoint['model_state_dict'])
+                else:
+                    model.load_state_dict(checkpoint)
+
                 model.to(device)
                 model.eval()
 
                 self.device = device
-                class_names = ["cancer", "myoma", "polyp"]
+                class_names = ["background","cancer", "myoma", "polyp"]
 
             except Exception as e:
                 self.show_popup(f"Failed to load model: {str(e)}", 3000)
                 return
 
-        # Rest of your function remains the same
-        dialog = FilteredClassDialog(class_names)
+        if model_type == "EfficientNet":
+            dialog = FilteredClassDialog(class_names[1:])  # sadece ["cancer", "myoma", "polyp"]
+        else:
+            dialog = FilteredClassDialog(class_names)
         if dialog.exec() == QDialog.DialogCode.Accepted and dialog.selected_class:
             selected_class = dialog.selected_class
             self.selected_class_name = selected_class
