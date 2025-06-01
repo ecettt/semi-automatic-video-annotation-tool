@@ -20,10 +20,11 @@ class VideoControls:
         self.init_tracker_btn = QPushButton("Start Tracking")
         self.edit_bbox_btn = QPushButton("Edit Bounding Box")
         self.interpolate_btn = QPushButton("Interpolate")
-        self.track_btn = QPushButton("Track Forward")
+
 
         self.export_coco_btn = QPushButton("Export Annotations")
         self.use_pretrained_model_btn = QPushButton("Pre-trained Model")
+        self.train_model_btn = QPushButton("Train Model")
 
 
 
@@ -52,7 +53,7 @@ class VideoControls:
         layout.addWidget(self.frame_input)
         layout.addWidget(self.time_label)
         layout.addWidget(self.interpolate_btn)
-        layout.addWidget(self.track_btn)
+
         self.slider.setRange(0, 100)
         self.set_styles()
 
@@ -125,19 +126,7 @@ class VideoControls:
             }
         """)
 
-        # Track button style
-        self.track_btn.setStyleSheet("""
-            QPushButton {
-                background-color: #3498db;
-                color: white;
-                font-weight: bold;
-                border-radius: 4px;
-                padding: 6px 12px;
-            }
-            QPushButton:hover {
-                background-color: #2980b9;
-            }
-        """)
+
 
         self.export_coco_btn.setStyleSheet("""
             QPushButton {
@@ -153,6 +142,19 @@ class VideoControls:
         """)
 
         self.use_pretrained_model_btn.setStyleSheet("""
+                            QPushButton {
+                                background-color: #e67e22;
+                                color: white;
+                                font-weight: bold;
+                                border-radius: 4px;
+                                padding: 6px 12px;
+                            }
+                            QPushButton:hover {
+                                background-color: #d35400;
+                            }
+                        """)
+
+        self.train_model_btn.setStyleSheet("""
                             QPushButton {
                                 background-color: #e67e22;
                                 color: white;
@@ -181,9 +183,9 @@ class VideoControls:
         layout.addWidget(self.init_tracker_btn)
         layout.addWidget(self.edit_bbox_btn)
         layout.addWidget(self.interpolate_btn)
-        layout.addWidget(self.track_btn)    
         layout.addWidget(self.export_coco_btn)
         layout.addWidget(self.use_pretrained_model_btn)
+        layout.addWidget(self.train_model_btn)
         return layout
 
     def show_popup(self, message, duration=2000):

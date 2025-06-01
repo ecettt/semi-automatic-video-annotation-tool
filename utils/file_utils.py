@@ -135,12 +135,9 @@ def export_to_coco(annotations, video_path, video_width, video_height, export_pa
 
 
 def export_to_yolo(annotations, video_path, export_path, show_popup=None):
+    import os
+    import cv2
     os.makedirs(export_path, exist_ok=True)
-
-    image_dir = os.path.join(export_path, "images_yolo")
-    label_dir = os.path.join(export_path, "labels")
-    os.makedirs(image_dir, exist_ok=True)
-    os.makedirs(label_dir, exist_ok=True)
 
     label_set = set()
     for bboxes in annotations.keyframes.values():
@@ -158,6 +155,7 @@ def export_to_yolo(annotations, video_path, export_path, show_popup=None):
             show_popup("Failed to open video file", 2000)
         return
 
+    annotated_frames = []
     frame_idx = 0
     while cap.isOpened():
         ret, frame = cap.read()
@@ -165,21 +163,15 @@ def export_to_yolo(annotations, video_path, export_path, show_popup=None):
             break
 
         has_annotations = (
-                frame_idx in annotations.keyframes or
-                frame_idx in annotations.segmentation_keyframes or
-                frame_idx in annotations.polygon_keyframes
+            frame_idx in annotations.keyframes or
+            frame_idx in annotations.segmentation_keyframes or
+            frame_idx in annotations.polygon_keyframes
         )
 
         if has_annotations:
             height, width = frame.shape[:2]
-
-            img_filename = f"{frame_idx:06d}.jpg"
-            img_path = os.path.join(image_dir, img_filename)
-            cv2.imwrite(img_path, frame)
-
             yolo_lines = []
 
-            #bounding box annotations
             if frame_idx in annotations.keyframes:
                 for bbox in annotations.keyframes[frame_idx]:
                     class_id = label_map[bbox.label]
@@ -189,7 +181,6 @@ def export_to_yolo(annotations, video_path, export_path, show_popup=None):
                     h_norm = bbox.height / height
                     yolo_lines.append(f"{class_id} {x_center:.6f} {y_center:.6f} {w_norm:.6f} {h_norm:.6f}")
 
-            # polygon annotations
             if frame_idx in annotations.polygon_keyframes:
                 for polygon in annotations.polygon_keyframes[frame_idx]:
                     if len(polygon.points) < 3:
@@ -198,7 +189,6 @@ def export_to_yolo(annotations, video_path, export_path, show_popup=None):
                     norm_points = [f"{x / width:.6f} {y / height:.6f}" for x, y in polygon.points]
                     yolo_lines.append(f"{class_id} {' '.join(norm_points)}")
 
-            # Segmentation mask annotations (converted to polygon)
             if frame_idx in annotations.segmentation_keyframes:
                 for mask in annotations.segmentation_keyframes[frame_idx]:
                     binary_mask = mask.mask
@@ -211,20 +201,40 @@ def export_to_yolo(annotations, video_path, export_path, show_popup=None):
                         norm_points = [f"{x / width:.6f} {y / height:.6f}" for x, y in points]
                         yolo_lines.append(f"{class_id} {' '.join(norm_points)}")
 
-            # Write YOLO label file
-            label_path = os.path.join(label_dir, f"{frame_idx:06d}.txt")
-            with open(label_path, 'w') as f:
-                f.write("\n".join(yolo_lines))
+            annotated_frames.append((frame_idx, frame.copy(), yolo_lines))
 
         frame_idx += 1
 
     cap.release()
 
-    # YAML file for YOLO training
+    total = len(annotated_frames)
+    train_end = int(0.7 * total)
+    val_end = int(0.9 * total)
+    splits = {
+        "train": annotated_frames[:train_end],
+        "val": annotated_frames[train_end:val_end],
+        "test": annotated_frames[val_end:]
+    }
+
+    for split in splits:
+        img_dir = os.path.join(export_path, "images", split)
+        lbl_dir = os.path.join(export_path, "labels", split)
+        os.makedirs(img_dir, exist_ok=True)
+        os.makedirs(lbl_dir, exist_ok=True)
+
+        for idx, frame, lines in splits[split]:
+            img_filename = f"{idx:06d}.jpg"
+            label_filename = f"{idx:06d}.txt"
+            cv2.imwrite(os.path.join(img_dir, img_filename), frame)
+            with open(os.path.join(lbl_dir, label_filename), 'w') as f:
+                f.write("\n".join(lines))
+
     data_yaml_path = os.path.join(export_path, "data.yaml")
     with open(data_yaml_path, 'w') as f:
         f.write(f"path: {os.path.abspath(export_path)}\n")
-        f.write("train: images_yolo\nval: images_yolo\n")
+        f.write("train: images/train\n")
+        f.write("val: images/val\n")
+        f.write("test: images/test\n")
         f.write(f"nc: {len(label_map)}\n")
         f.write(f"names: {list(label_map.keys())}\n")
 

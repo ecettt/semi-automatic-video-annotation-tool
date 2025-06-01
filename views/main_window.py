@@ -1,25 +1,20 @@
-import random
 import sys
-import os
-from pathlib import Path
-from datetime import datetime
 import segmentation_models_pytorch as smp
-import torch
 from ultralytics import YOLO
 import numpy as np
 from collections import deque
+import os
 
 BLUR_WINDOW_SIZE = 20
 
-import json
-
-from ultralytics.solutions import InstanceSegmentation
+import torch
+from pathlib import Path
 
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 from PyQt6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QStyle, QFileDialog, QLabel, QSplitter, QListWidget, \
     QListWidgetItem, QMenu, QDialog, QLineEdit, QPushButton, QInputDialog, QMessageBox, QComboBox, QSlider
-from PyQt6.QtGui import QImage, QPixmap, QPalette, QPainter, QIcon, QColor
+from PyQt6.QtGui import QImage, QPixmap, QPalette, QPainter, QIcon, QColor, QFont
 from views.video_view import VideoGraphicsView
 from views.controls import VideoControls
 from models.annotation import VideoAnnotations
@@ -172,6 +167,7 @@ class VideoAnnotatorWindow(QWidget):
             (self.controls.interpolate_btn, str(icon_path / "interpolate.png"), "Interpolate"),
             (self.controls.export_coco_btn, str(icon_path / "exportCoco.png"), "Export Annotations"),
             (self.controls.use_pretrained_model_btn, str(icon_path / "use_pretrained_model.png"), "Pre-trained Model"),
+            (self.controls.train_model_btn, str(icon_path / "trainModel.png"), "Train Yolov8 Model"),
         ]
 
         for btn, icon_path, text in action_buttons:
@@ -677,6 +673,7 @@ class VideoAnnotatorWindow(QWidget):
         self.controls.interpolate_btn.clicked.connect(self.interpolate_annotations)
         self.controls.export_coco_btn.clicked.connect(self.export_annotations_trigger)
         self.controls.use_pretrained_model_btn.clicked.connect(self.use_pretrained_model)
+        self.controls.train_model_btn.clicked.connect(self.train_model)
         self.annotations_list.itemClicked.connect(self.on_annotation_item_clicked)
 
 
@@ -809,7 +806,7 @@ class VideoAnnotatorWindow(QWidget):
                 ret, frame = self.cap.read()
                 if ret:
                     x, y, w, h = self.initial_tracker_bbox
-                    tracker_type = self.controls.tracker_selector.currentText()
+                    tracker_type ="CSRT"
                     success = self.tracker.initialize(frame, (x, y, w, h), tracker_type)
                     if success:
                         video_item_rect = self.video_view.video_pixmap_item.sceneBoundingRect()
@@ -1122,6 +1119,17 @@ class VideoAnnotatorWindow(QWidget):
                                 Qt.GlobalColor.green,
                                 show_handles=False,
                             )
+
+                            score = float(box.conf[0]) * 100
+                            label_text = f"{self.selected_class_name}: {score:.1f}%"
+                            pixmap = self.video_view.video_pixmap_item.pixmap().copy()
+                            painter = QPainter(pixmap)
+                            painter.setPen(Qt.GlobalColor.white)
+                            painter.setFont(QFont("Arial", 10))
+                            painter.drawText(int(scene_x), int(scene_y - 5), label_text)
+                            painter.end()
+
+                            self.video_view.video_pixmap_item.setPixmap(pixmap)
 
             elif self.model_type == "YOLO-Seg":
                 results = self.model.predict(frame, imgsz=640, conf=0.25, verbose=False)
@@ -1566,7 +1574,7 @@ class VideoAnnotatorWindow(QWidget):
 
         if not ok:
             return
-        
+
         if self.cap and self.annotations.keyframes:
             confirm_box = QMessageBox(self)
             confirm_box.setIcon(QMessageBox.Icon.Warning)
@@ -1742,3 +1750,122 @@ class VideoAnnotatorWindow(QWidget):
             self.video_view.clear_drawn_polygon()
             self.video_view.polygon_item = None
             self.video_view.set_new_annotation_mode(True)
+
+    def train_model(self):
+        if not self.annotations.keyframes:
+            self.show_popup("No annotated frames to train on", 2000)
+            return
+
+        project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+        directory = os.path.join(project_root, "yolo_exports")
+        os.makedirs(directory, exist_ok=True)
+
+        # Export dataset with splitting and data.yaml
+        export_to_yolo(self.annotations, self.video_path, directory, show_popup=self.show_popup)
+
+        yaml_path = os.path.join(directory, "data.yaml")
+        total_epochs = 10  # Must match epochs in training command below!
+        train_command = f"yolo task=detect mode=train model=yolov8s.pt data=data.yaml epochs={total_epochs} imgsz=640"
+
+        try:
+            import subprocess
+            from PyQt6.QtWidgets import QProgressDialog, QApplication, QMessageBox
+            import re
+
+            # Show modal progress dialog
+            progress = QProgressDialog("Training model...", None, 0, total_epochs, self)
+            progress.setWindowModality(Qt.WindowModality.ApplicationModal)
+            progress.setCancelButton(None)
+            progress.setWindowTitle("Training")
+            progress.setMinimumDuration(0)
+            progress.setValue(0)
+            progress.show()
+            QApplication.processEvents()
+
+            # Run YOLO training command
+            process = subprocess.Popen(
+                train_command,
+                shell=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                cwd=directory
+            )
+
+            print("Training started...")
+            # Progress bar enhancement: parse epoch numbers and update progress
+            for line in process.stdout:
+                print(line.strip())
+                # Look for lines like "1/10", "2/10", ..., "10/10" at the start of the line
+                epoch_match = re.search(r"^(\d+)/(\d+)", line.strip())
+                if epoch_match:
+                    current_epoch = int(epoch_match.group(1))
+                    progress.setValue(current_epoch)
+                    print(f"[DEBUG] Epoch progress: {current_epoch}")
+                QApplication.processEvents()  # Keep UI responsive
+
+            process.wait()
+
+            progress.setValue(total_epochs)
+
+            if process.returncode == 0:
+                progress.close()
+
+                from pathlib import Path
+
+                project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+                runs_dir = os.path.join(project_root, "runs", "detect")
+                exp_dirs = sorted(Path(runs_dir).glob("train*"), key=os.path.getmtime, reverse=True)
+
+                if not exp_dirs:
+                    self.show_popup("Model training complete but no training run directory was found.", 3000)
+                    return
+
+                best_model_path = os.path.join(exp_dirs[0], "weights", "best.pt")
+                if not os.path.exists(best_model_path):
+                    self.show_popup("Model training complete but best.pt not found.", 3000)
+                    return
+
+                from PyQt6.QtWidgets import QApplication
+                QApplication.processEvents()
+
+                reply = QMessageBox.question(
+                    self,
+                    "Training Complete",
+                    f"Model training completed successfully!\n\nModel saved at:\n{best_model_path}\n\nDo you want to try this model now?",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+                )
+
+                if reply == QMessageBox.StandardButton.Yes:
+                    from ultralytics import YOLO
+                    self.model = YOLO(best_model_path)
+                    self.model_type = "YOLO"
+                    self.model_class_id = 0
+                    self.selected_class_name = self.model.names[self.model_class_id]
+
+                    if self.annotations.keyframes:
+                        confirm = QMessageBox.question(
+                            self,
+                            "Clear Annotations",
+                            "Annotated Frames list is not empty. Do you want to clear existing annotations before using the trained model?",
+                            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+                        )
+                        if confirm == QMessageBox.StandardButton.Yes:
+                            self.annotations = VideoAnnotations()
+                            self.annotations_list.clear()
+                            self.video_view.clear_annotations()
+
+                    if not self.prompt_user_for_fps_and_confirmation():
+                        return
+
+                    if self.cap:
+                        self.cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                        self.current_frame = 0
+                        self.paused = False
+                        self.timer.start()
+                        self.update_play_button()
+            else:
+                progress.close()
+                self.show_popup("Model training failed. See console for details.", 4000)
+        except Exception as e:
+            self.show_popup(f"Training error: {str(e)}", 4000)
