@@ -268,15 +268,19 @@ class VideoGraphicsView(QGraphicsView):
                 if self.rect_item.rect().width() > 0 and self.rect_item.rect().height() > 0:
                     self.bbox_selected = True
                     self.draw_resize_handles()
+                    self.video_annotator_window.update_current_bbox_from_scene(self.rect_item.rect())
                 else:
                     self.clear_annotations()
             elif self.resizing:
                 self.resizing = False
                 self.active_handle = None
                 self.original_rect = None
+                self.video_annotator_window.update_current_bbox_from_scene(self.rect_item.rect())
             elif self.moving:
                 self.moving = False
                 self.original_rect = None
+                self.video_annotator_window.update_current_bbox_from_scene(self.rect_item.rect())
+
     
     def get_current_bbox(self):
         if self.polygon_mode:

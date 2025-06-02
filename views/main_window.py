@@ -1,3 +1,4 @@
+from models.annotation import BoundingBox
 import sys
 import segmentation_models_pytorch as smp
 from ultralytics import YOLO
@@ -1869,3 +1870,20 @@ class VideoAnnotatorWindow(QWidget):
                 self.show_popup("Model training failed. See console for details.", 4000)
         except Exception as e:
             self.show_popup(f"Training error: {str(e)}", 4000)
+
+    def update_current_bbox_from_scene(self, rect):
+        if not self.video_view.editing_mode:
+            return
+        x, y, w, h = rect.x(), rect.y(), rect.width(), rect.height()
+        print(f"Updated bbox: x={x}, y={y}, w={w}, h={h}")
+
+        label = self.selected_class_name or self.first_label
+        if self.current_frame is not None and label:
+            if self.current_frame not in self.annotations.keyframes:
+                return
+            self.annotations.keyframes[self.current_frame] = []
+
+            # ➕ Yeni bbox ekle
+            bbox = BoundingBox(x, y, w, h, label)
+            self.annotations.add_keyframe(self.current_frame, [bbox])
+            self.update_annotations_list()
