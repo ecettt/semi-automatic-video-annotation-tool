@@ -68,6 +68,12 @@ def is_blurry(image, global_variances=None, factor=1.0):
     return variance < threshold, variance
 
 class VideoAnnotatorWindow(QWidget):
+    def should_annotate_current_frame(self):
+        if not hasattr(self, 'selected_export_fps') or self.selected_export_fps <= 0:
+            return False
+        frame_interval = int(self.fps / self.selected_export_fps)
+        return (self.current_frame) % frame_interval == 0
+
     def __init__(self):
         super().__init__()
 
@@ -159,7 +165,7 @@ class VideoAnnotatorWindow(QWidget):
         sidebar_layout.setSpacing(25)
 
         icon_path = Path(__file__).parent.parent / "icons"
-    # Action buttons (Load, Annotate, etc.)
+
         action_buttons = [
             (self.controls.load_btn, str(icon_path / "loadVideo.png"), "Load Video"),
             (self.controls.add_keyframe_btn, str(icon_path / "annotateFrame.png"), "Annotate Frame"),
@@ -202,7 +208,6 @@ class VideoAnnotatorWindow(QWidget):
             # Add text label below button
             label = QLabel(text)
             label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            label.setStyleSheet("color: white; font-size: 12px;")
             container_layout.addWidget(label, 0, Qt.AlignmentFlag.AlignHCenter)
 
             sidebar_layout.addWidget(container)
@@ -707,6 +712,17 @@ class VideoAnnotatorWindow(QWidget):
         duration = self.controls.show_popup(message, duration)
         QTimer.singleShot(duration, self.controls.popup_label.hide)
 
+    def show_first_frame(self):
+        if not self.cap:
+            return
+
+        self.cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+        ret, frame = self.cap.read()
+        if ret:
+            self.current_frame = 0
+            self.process_frame(frame)
+            self.update_controls()
+
     def load_video(self):
                 # If a video is already loaded and there are annotations, prompt for export
         if self.cap and self.annotations.keyframes:
@@ -754,7 +770,7 @@ class VideoAnnotatorWindow(QWidget):
             self.update_play_button()
             self.annotations_list.clear()
 
-            # Load new video
+            # open new video
             self.cap = cv2.VideoCapture(file_name)
             if not self.cap.isOpened():
                 self.show_popup("Error loading video file", 3000)
@@ -777,8 +793,9 @@ class VideoAnnotatorWindow(QWidget):
             # Reset view
             self.video_view.set_editing_mode(False)
             self.video_view.clear_annotations()
-            self.next_frame()
-            self.update_controls()
+            # self.next_frame()
+            # self.update_controls()
+            self.show_first_frame()
 
 
 
@@ -808,7 +825,7 @@ class VideoAnnotatorWindow(QWidget):
                 if ret:
                     x, y, w, h = self.initial_tracker_bbox
                     tracker_type ="CSRT"
-                    success = self.tracker.initialize(frame, (x, y, w, h), tracker_type)
+                    success = self.tracker.initialize(frame, (x, y, w, h))
                     if success:
                         video_item_rect = self.video_view.video_pixmap_item.sceneBoundingRect()
                         scale_x = video_item_rect.width() / frame.shape[1]
@@ -881,19 +898,20 @@ class VideoAnnotatorWindow(QWidget):
         if not self.cap or not self.cap.isOpened():
             return
 
-        if self.current_frame >= self.frame_count - 1:
+        if self.current_frame >= self.frame_count:
             # Video reached the end - stop playback but don't rewind
             self.timer.stop()
             self.paused = True
             self.update_play_button()
             return
 
-        # Read frame
+
         ret, frame = self.cap.read()
         if not ret:
+            self.current_frame += 1
             return
 
-        # Maintain rolling list of frame variances for dynamic blur detection
+
         if not hasattr(self, 'frame_variances'):
             self.frame_variances = deque(maxlen=BLUR_WINDOW_SIZE)
         blurry, variance = is_blurry(frame, self.frame_variances, factor=1.0)
@@ -912,10 +930,9 @@ class VideoAnnotatorWindow(QWidget):
                 return
 
         if self.model and self.model_class_id is not None and hasattr(self, 'selected_export_fps'):
-            frame_interval = int(self.fps / self.selected_export_fps)
-            if self.current_frame % frame_interval == 0:
+            if self.should_annotate_current_frame():
                 if getattr(self, 'model_type', None) == "YOLO":
-                    results = self.model.predict(frame, imgsz=640, conf=0.25, verbose=False)
+                    results = self.model.predict(frame, imgsz=640, conf=0.50, verbose=False)
                     for r in results:
                         for box in r.boxes:
                             if int(box.cls) == self.model_class_id:
@@ -960,19 +977,25 @@ class VideoAnnotatorWindow(QWidget):
                     except Exception as e:
                         print(f"Segmentation prediction error: {str(e)}")
 
-        if self.tracker and self.tracker.is_tracking and hasattr(self, 'selected_export_fps'):
-            frame_interval = int(self.fps / self.selected_export_fps)
-            if self.current_frame % frame_interval == 0:
-                last_bbox = self.tracker.get_last_bbox() if hasattr(self.tracker, "get_last_bbox") else None
-                if last_bbox:
-                    x, y, w, h = map(int, last_bbox)
+        if not self.model and self.tracker and self.tracker.is_tracking and hasattr(self, 'selected_export_fps'):
+            if self.should_annotate_current_frame():
+                success, bbox = self.tracker.update(frame)
+                if success:
+                    x, y, w, h = map(int, bbox)
                     bbox = BoundingBox(x, y, w, h, label=self.first_label)
                     self.annotations.add_keyframe(self.current_frame, [bbox])
                     self.update_annotations_list()
-        # Handle interpolation-based annotation
+                else:
+                    print(f"[DEBUG] Tracker failed on frame {self.current_frame}")
+                # last_bbox = self.tracker.get_last_bbox() if hasattr(self.tracker, "get_last_bbox") else None
+                # if last_bbox:
+                #     x, y, w, h = map(int, last_bbox)
+                #     bbox = BoundingBox(x, y, w, h, label=self.first_label)
+                #     self.annotations.add_keyframe(self.current_frame, [bbox])
+                #     self.update_annotations_list()
+
         if self.interpolation_active and hasattr(self, 'selected_export_fps'):
-            frame_interval = max(1, int(self.fps / self.selected_export_fps))
-            if self.current_frame % frame_interval == 0:
+            if self.should_annotate_current_frame():
                 interpolated_boxes = self.annotations.interpolated_frames.get(self.current_frame, [])
                 if interpolated_boxes:
                     if self.current_frame not in self.annotations.keyframes:
@@ -1008,7 +1031,7 @@ class VideoAnnotatorWindow(QWidget):
         if not self.cap:
             return
 
-        # value artık slider'ın gerçek maksimumuna göre işleniyor
+
         self.current_frame = int((value / self.controls.slider.maximum()) * self.frame_count)
         self.cap.set(cv2.CAP_PROP_POS_FRAMES, self.current_frame)
         ret, frame = self.cap.read()
@@ -1022,7 +1045,6 @@ class VideoAnnotatorWindow(QWidget):
             self.show_popup("Need at least 2 keyframes to interpolate", 2000)
             return
 
-        # Store current frame position
         current_pos = self.current_frame
 
         try:
@@ -1052,11 +1074,9 @@ class VideoAnnotatorWindow(QWidget):
 
 
     def process_frame(self, frame):
-        # Convert frame to proper format if needed
         if frame.dtype != 'uint8':
             frame = frame.astype('uint8')
 
-        # Convert to RGB format
         if len(frame.shape) == 2:
             frame_rgb = cv2.cvtColor(frame, cv2.COLOR_GRAY2RGB)
         elif frame.shape[2] == 4:
@@ -1064,21 +1084,15 @@ class VideoAnnotatorWindow(QWidget):
         else:
             frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
 
-        # Update video display
+
         h, w, ch = frame_rgb.shape
         q_img = QImage(frame_rgb.data, w, h, ch * w, QImage.Format.Format_RGB888)
         self.video_view.set_video_frame(QPixmap.fromImage(q_img))
 
-        # Get scaling factors for coordinate conversion
-        video_rect = self.video_view.video_pixmap_item.sceneBoundingRect()
-        scale_x = video_rect.width() / frame.shape[1]
-        scale_y = video_rect.height() / frame.shape[0]
 
-
-        # Handle tracker updates
         tracked_bbox = None
         if self.tracker and self.tracker.is_tracking:
-            if self.current_frame > 0:
+            if self.current_frame >= 0:
                 success, bbox = self.tracker.update(frame)
                 if success:
                     x, y, w, h = bbox
@@ -1089,10 +1103,10 @@ class VideoAnnotatorWindow(QWidget):
 
         # Show tracked bbox if available
         if tracked_bbox:
-            scene_x = video_rect.x() + tracked_bbox.x() * scale_x
-            scene_y = video_rect.y() + tracked_bbox.y() * scale_y
-            scene_w = tracked_bbox.width() * scale_x
-            scene_h = tracked_bbox.height() * scale_y
+            scene_x = tracked_bbox.x()
+            scene_y = tracked_bbox.y()
+            scene_w = tracked_bbox.width()
+            scene_h = tracked_bbox.height()
 
             self.video_view.set_current_bbox(
                 QRectF(scene_x, scene_y, scene_w, scene_h),
@@ -1111,10 +1125,11 @@ class VideoAnnotatorWindow(QWidget):
                             x1, y1, x2, y2 = map(int, box.xyxy[0])
                             bbox_width = x2 - x1
                             bbox_height = y2 - y1
-                            scene_x = video_rect.x() + x1 * scale_x
-                            scene_y = video_rect.y() + y1 * scale_y
-                            scene_w = bbox_width * scale_x
-                            scene_h = bbox_height * scale_y
+                            # No scaling: use video/image coordinates directly
+                            scene_x = x1
+                            scene_y = y1
+                            scene_w = bbox_width
+                            scene_h = bbox_height
                             self.video_view.set_current_bbox(
                                 QRectF(scene_x, scene_y, scene_w, scene_h),
                                 Qt.GlobalColor.green,
@@ -1145,6 +1160,7 @@ class VideoAnnotatorWindow(QWidget):
                                 color = (0, 255, 0)  # Green
                                 resized_mask = cv2.resize(binary_mask, (frame.shape[1], frame.shape[0]),interpolation=cv2.INTER_NEAREST)
                                 colored_mask[resized_mask > 0] = color
+
 
                 alpha = 0.6
                 blended = cv2.addWeighted(overlay, 1.0, colored_mask, alpha, 0)
@@ -1229,13 +1245,15 @@ class VideoAnnotatorWindow(QWidget):
                             self.current_frame in self.annotations.keyframes)
 
                 for bbox in bboxes:
-                    scene_x = video_rect.x() + bbox.x * scale_x
-                    scene_y = video_rect.y() + bbox.y * scale_y
-                    scene_w = bbox.width * scale_x
-                    scene_h = bbox.height * scale_y
+                    # scene_x = video_rect.x() + bbox.x * scale_x
+                    # scene_y = video_rect.y() + bbox.y * scale_y
+                    # scene_w = bbox.width * scale_x
+                    # scene_h = bbox.height * scale_y
+
+                    scene_rect = QRectF(bbox.x, bbox.y, bbox.width, bbox.height)
 
                     self.video_view.set_current_bbox(
-                        QRectF(scene_x, scene_y, scene_w, scene_h),
+                        scene_rect,
                         Qt.GlobalColor.green,
                         show_handles=show_handles
                     )
@@ -1281,52 +1299,52 @@ class VideoAnnotatorWindow(QWidget):
 
         return cv2.resize(frame, (new_width, new_height))
 
-    def process_annotations(self, frame):
-        # Get annotations for current frame
-        bboxes = self.annotations.get_annotations_for_frame(self.current_frame)
+    # def process_annotations(self, frame):
+    #     # Get annotations for current frame
+    #     bboxes = self.annotations.get_annotations_for_frame(self.current_frame)
+    #
+    #     if not bboxes:
+    #         return
+    #
+    #     # Convert video coordinates to scene coordinates
+    #     video_item_rect = self.video_view.video_pixmap_item.sceneBoundingRect()
+    #     scale_x = video_item_rect.width() / frame.shape[1]
+    #     scale_y = video_item_rect.height() / frame.shape[0]
+    #
+    #     for bbox in bboxes:
+    #         scene_x = video_item_rect.x() + bbox.x * scale_x
+    #         scene_y = video_item_rect.y() + bbox.y * scale_y
+    #         scene_w = bbox.width * scale_x
+    #         scene_h = bbox.height * scale_y
+    #
+    #         self.video_view.set_current_bbox(
+    #             QRectF(scene_x, scene_y, scene_w, scene_h),
+    #             Qt.GlobalColor.green
+    #         )
 
-        if not bboxes:
-            return
-
-        # Convert video coordinates to scene coordinates
-        video_item_rect = self.video_view.video_pixmap_item.sceneBoundingRect()
-        scale_x = video_item_rect.width() / frame.shape[1]
-        scale_y = video_item_rect.height() / frame.shape[0]
-
-        for bbox in bboxes:
-            scene_x = video_item_rect.x() + bbox.x * scale_x
-            scene_y = video_item_rect.y() + bbox.y * scale_y
-            scene_w = bbox.width * scale_x
-            scene_h = bbox.height * scale_y
-
-            self.video_view.set_current_bbox(
-                QRectF(scene_x, scene_y, scene_w, scene_h),
-                Qt.GlobalColor.green
-            )
-
-    def process_tracking(self, frame):
-        if not self.tracker.tracker:
-            return
-
-        success, bbox = self.tracker.update(frame)
-        if not success:
-            return
-
-        # Convert tracker coordinates to scene coordinates
-        video_item_rect = self.video_view.video_pixmap_item.sceneBoundingRect()
-        scale_x = video_item_rect.width() / frame.shape[1]
-        scale_y = video_item_rect.height() / frame.shape[0]
-
-        x, y, w, h = map(int, bbox)
-        scene_x = video_item_rect.x() + x * scale_x
-        scene_y = video_item_rect.y() + y * scale_y
-        scene_w = w * scale_x
-        scene_h = h * scale_y
-
-        self.video_view.set_current_bbox(
-            QRectF(scene_x, scene_y, scene_w, scene_h),
-            Qt.GlobalColor.blue
-        )
+    # def process_tracking(self, frame):
+    #     if not self.tracker.tracker:
+    #         return
+    #
+    #     success, bbox = self.tracker.update(frame)
+    #     if not success:
+    #         return
+    #
+    #     # Convert tracker coordinates to scene coordinates
+    #     video_item_rect = self.video_view.video_pixmap_item.sceneBoundingRect()
+    #     scale_x = video_item_rect.width() / frame.shape[1]
+    #     scale_y = video_item_rect.height() / frame.shape[0]
+    #
+    #     x, y, w, h = map(int, bbox)
+    #     scene_x = video_item_rect.x() + x * scale_x
+    #     scene_y = video_item_rect.y() + y * scale_y
+    #     scene_w = w * scale_x
+    #     scene_h = h * scale_y
+    #
+    #     self.video_view.set_current_bbox(
+    #         QRectF(scene_x, scene_y, scene_w, scene_h),
+    #         Qt.GlobalColor.blue
+    #     )
 
     def add_keyframe(self):
         if hasattr(self, 'awaiting_label_confirmation'):
@@ -1374,29 +1392,16 @@ class VideoAnnotatorWindow(QWidget):
             self.show_popup("No bounding box available", 2000)
             return
 
-        # Convert to video coordinates
-        video_item_rect = self.video_view.video_pixmap_item.sceneBoundingRect()
-        scale_x = frame.shape[1] / video_item_rect.width()
-        scale_y = frame.shape[0] / video_item_rect.height()
-
-        x = int((scene_rect.x() - video_item_rect.x()) * scale_x)
-        y = int((scene_rect.y() - video_item_rect.y()) * scale_y)
-        w = int(scene_rect.width() * scale_x)
-        h = int(scene_rect.height() * scale_y)
+        x = int(scene_rect.x())
+        y = int(scene_rect.y())
+        w = int(scene_rect.width())
+        h = int(scene_rect.height())
 
 
         # Create and add bounding box
         bbox = BoundingBox(x, y, w, h, label=self.first_label)
         self.annotations.add_keyframe(current_pos, [bbox])
         self.update_annotations_list()
-
-        # If in tracking mode, reinitialize tracker with new box
-        # if hasattr(self, 'tracker') and self.tracker.is_tracking:
-        #     success = self.tracker.initialize(
-        #         frame, (x, y, w, h), self.controls.tracker_selector.currentText()
-        #     )
-        #     if success:
-        #         self.show_popup("Tracker reinitialized with new bounding box", 1500)
 
 
     def init_tracker(self):
@@ -1410,16 +1415,12 @@ class VideoAnnotatorWindow(QWidget):
             return
 
         scene_rect = self.video_view.get_current_bbox()
-        video_item_rect = self.video_view.video_pixmap_item.sceneBoundingRect()
 
-        # Convert from scene to video coordinates
-        scale_x = frame.shape[1] / video_item_rect.width()
-        scale_y = frame.shape[0] / video_item_rect.height()
-
-        x = int((scene_rect.x() - video_item_rect.x()) * scale_x)
-        y = int((scene_rect.y() - video_item_rect.y()) * scale_y)
-        w = int(scene_rect.width() * scale_x)
-        h = int(scene_rect.height() * scale_y)
+        # Direct assignment using scene coordinates
+        x = int(scene_rect.x())
+        y = int(scene_rect.y())
+        w = int(scene_rect.width())
+        h = int(scene_rect.height())
 
         # Store the initial tracker bbox
         self.initial_tracker_bbox = (x, y, w, h)
@@ -1703,7 +1704,7 @@ class VideoAnnotatorWindow(QWidget):
         slider_label = QLabel(f"Selected: {self.frame_rate_slider.value()} frames/second")
         duration_sec = self.frame_count / self.fps if self.fps > 0 else 0
         initial_frame_count = int(duration_sec * self.frame_rate_slider.value())
-        slider_frame_count = QLabel(f"{initial_frame_count} frames will be exported in total.")
+        slider_frame_count = QLabel(f"{initial_frame_count + 1} frames will be exported in total.")
         slider = QSlider(Qt.Orientation.Horizontal)
         slider.setMinimum(1)
         slider.setMaximum(int(self.fps))
@@ -1752,129 +1753,122 @@ class VideoAnnotatorWindow(QWidget):
             self.video_view.polygon_item = None
             self.video_view.set_new_annotation_mode(True)
 
+
     def train_model(self):
-        if not self.annotations.keyframes:
-            self.show_popup("No annotated frames to train on", 2000)
+        if len(self.annotations.keyframes) < 20:
+            self.show_popup("At least 20 annotated frames are required to train the model effectively.", 3000)
             return
 
+        import subprocess, re
+        from pathlib import Path
+        from PyQt6.QtWidgets import QProgressDialog, QApplication, QMessageBox
+
         project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-        directory = os.path.join(project_root, "yolo_exports")
-        os.makedirs(directory, exist_ok=True)
+        export_dir = os.path.join(project_root, "yolo_exports")
+        os.makedirs(export_dir, exist_ok=True)
 
-        # Export dataset with splitting and data.yaml
-        export_to_yolo(self.annotations, self.video_path, directory, show_popup=self.show_popup)
+        export_to_yolo(self.annotations, self.video_path, export_dir, show_popup=self.show_popup)
+        os.path.join(export_dir, "data.yaml")
+        total_epochs = 10
 
-        yaml_path = os.path.join(directory, "data.yaml")
-        total_epochs = 10  # Must match epochs in training command below!
-        train_command = f"yolo task=detect mode=train model=yolov8s.pt data=data.yaml epochs={total_epochs} imgsz=640"
+        progress = QProgressDialog("Training model...", None, 0, total_epochs * 2, self)
+        progress.setWindowModality(Qt.WindowModality.ApplicationModal)
+        progress.setCancelButton(None)
+        progress.setWindowTitle("Training")
+        progress.setMinimumDuration(0)
+        progress.setValue(0)
+        progress.show()
+        QApplication.processEvents()
 
-        try:
-            import subprocess
-            from PyQt6.QtWidgets import QProgressDialog, QApplication, QMessageBox
-            import re
-
-            # Show modal progress dialog
-            progress = QProgressDialog("Training model...", None, 0, total_epochs, self)
-            progress.setWindowModality(Qt.WindowModality.ApplicationModal)
-            progress.setCancelButton(None)
-            progress.setWindowTitle("Training")
-            progress.setMinimumDuration(0)
-            progress.setValue(0)
-            progress.show()
-            QApplication.processEvents()
-
-            # Run YOLO training command
-            process = subprocess.Popen(
-                train_command,
-                shell=True,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                cwd=directory
-            )
-
-            print("Training started...")
-            # Progress bar enhancement: parse epoch numbers and update progress
-            for line in process.stdout:
+        def run_training(model_path, offset):
+            cmd = f"yolo task=detect mode=train model={model_path} data=data.yaml epochs={total_epochs} imgsz=640"
+            proc = subprocess.Popen(cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                    cwd=export_dir)
+            for line in proc.stdout:
                 print(line.strip())
-                # Look for lines like "1/10", "2/10", ..., "10/10" at the start of the line
-                epoch_match = re.search(r"^(\d+)/(\d+)", line.strip())
-                if epoch_match:
-                    current_epoch = int(epoch_match.group(1))
-                    progress.setValue(current_epoch)
-                    print(f"[DEBUG] Epoch progress: {current_epoch}")
-                QApplication.processEvents()  # Keep UI responsive
-
-            process.wait()
-
-            progress.setValue(total_epochs)
-
-            if process.returncode == 0:
-                progress.close()
-
-                from pathlib import Path
-
-                project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-                runs_dir = os.path.join(project_root, "runs", "detect")
-                exp_dirs = sorted(Path(runs_dir).glob("train*"), key=os.path.getmtime, reverse=True)
-
-                if not exp_dirs:
-                    self.show_popup("Model training complete but no training run directory was found.", 3000)
-                    return
-
-                best_model_path = os.path.join(exp_dirs[0], "weights", "best.pt")
-                if not os.path.exists(best_model_path):
-                    self.show_popup("Model training complete but best.pt not found.", 3000)
-                    return
-
-                from PyQt6.QtWidgets import QApplication
+                match = re.search(r"^(\d+)/(\d+)", line.strip())
+                if match:
+                    progress.setValue(offset + int(match.group(1)))
                 QApplication.processEvents()
+            proc.wait()
+            return proc.returncode == 0
 
-                reply = QMessageBox.question(
-                    self,
-                    "Training Complete",
-                    f"Model training completed successfully!\n\nModel saved at:\n{best_model_path}\n\nDo you want to try this model now?",
+        # yolov8 ile ilk train
+        if not run_training("yolov8s.pt", offset=0):
+            progress.close()
+            self.show_popup("Initial training failed.", 4000)
+            return
+
+        # best.pt
+        runs_dir = os.path.join(project_root, "runs", "detect")
+        exp_dirs = sorted(Path(runs_dir).glob("train*"), key=os.path.getmtime, reverse=True)
+        if not exp_dirs:
+            progress.close()
+            self.show_popup("No training run directory found.", 3000)
+            return
+        best_model_path = os.path.join(exp_dirs[0], "weights", "best.pt")
+        if not os.path.exists(best_model_path):
+            progress.close()
+            self.show_popup("best.pt not found after initial training.", 3000)
+            return
+
+        # best.pt ile tekrar train
+        if not run_training(best_model_path, offset=total_epochs):
+            progress.close()
+            self.show_popup("Retraining with best.pt failed.", 4000)
+            return
+
+        #  oluşan best.pt ile modeli dene
+        final_exp_dirs = sorted(Path(runs_dir).glob("train*"), key=os.path.getmtime, reverse=True)
+        final_best_path = os.path.join(final_exp_dirs[0], "weights", "best.pt")
+        if not os.path.exists(final_best_path):
+            progress.close()
+            self.show_popup("Final best.pt not found.", 3000)
+            return
+
+        progress.setValue(total_epochs * 2)
+        progress.close()
+
+        reply = QMessageBox.question(
+            self, "Training Complete",
+            f"Model training completed!\n\nFinal model path:\n{final_best_path}\n\nDo you want to try this model now?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+        )
+
+        if reply == QMessageBox.StandardButton.Yes:
+            from ultralytics import YOLO
+            self.model = YOLO(final_best_path)
+            self.model_type = "YOLO"
+            self.model_class_id = 0
+            self.selected_class_name = self.model.names[self.model_class_id]
+
+            if self.annotations.keyframes:
+                confirm = QMessageBox.question(
+                    self, "Clear Annotations",
+                    "Annotated Frames list is not empty. Do you want to clear existing annotations?",
                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
                 )
+                if confirm == QMessageBox.StandardButton.Yes:
+                    self.annotations = VideoAnnotations()
+                    self.annotations_list.clear()
+                    self.video_view.clear_annotations()
 
-                if reply == QMessageBox.StandardButton.Yes:
-                    from ultralytics import YOLO
-                    self.model = YOLO(best_model_path)
-                    self.model_type = "YOLO"
-                    self.model_class_id = 0
-                    self.selected_class_name = self.model.names[self.model_class_id]
+            if not self.prompt_user_for_fps_and_confirmation():
+                return
 
-                    if self.annotations.keyframes:
-                        confirm = QMessageBox.question(
-                            self,
-                            "Clear Annotations",
-                            "Annotated Frames list is not empty. Do you want to clear existing annotations before using the trained model?",
-                            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
-                        )
-                        if confirm == QMessageBox.StandardButton.Yes:
-                            self.annotations = VideoAnnotations()
-                            self.annotations_list.clear()
-                            self.video_view.clear_annotations()
+            if self.cap:
+                self.cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                self.current_frame = 0
+                self.paused = False
+                self.timer.start()
+                self.update_play_button()
 
-                    if not self.prompt_user_for_fps_and_confirmation():
-                        return
 
-                    if self.cap:
-                        self.cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
-                        self.current_frame = 0
-                        self.paused = False
-                        self.timer.start()
-                        self.update_play_button()
-            else:
-                progress.close()
-                self.show_popup("Model training failed. See console for details.", 4000)
-        except Exception as e:
-            self.show_popup(f"Training error: {str(e)}", 4000)
 
     def update_current_bbox_from_scene(self, rect):
         if not self.video_view.editing_mode:
             return
-        x, y, w, h = rect.x(), rect.y(), rect.width(), rect.height()
+        x, y, w, h = map(int, (rect.x(), rect.y(), rect.width(), rect.height()))
         print(f"Updated bbox: x={x}, y={y}, w={w}, h={h}")
 
         label = self.selected_class_name or self.first_label

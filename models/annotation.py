@@ -49,7 +49,6 @@ class VideoAnnotations:
         self.current_label = label_name
     
     def add_keyframe(self, frame_num: int, bboxes: List[BoundingBox]):
-        """Add or update keyframe annotations with proper label handling"""
         if frame_num not in self.keyframes:
             self.keyframes[frame_num] = []
         
@@ -80,7 +79,6 @@ class VideoAnnotations:
         self.polygon_keyframes[frame_idx].append(PolygonAnnotation(points=points, label=label))
 
     def _update_interpolations(self):
-        """Update interpolated frames between keyframes with labels"""
         self.interpolated_frames.clear()
         
         if len(self.keyframes) < 2:

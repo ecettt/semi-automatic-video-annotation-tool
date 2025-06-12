@@ -5,6 +5,9 @@ import cv2
 from datetime import datetime
 import numpy as np
 
+from models.annotation import BoundingBox
+
+
 def export_to_coco(annotations, video_path, video_width, video_height, export_path, show_popup=None):
     coco_data = {
         "images": [],
@@ -134,7 +137,7 @@ def export_to_coco(annotations, video_path, video_width, video_height, export_pa
         show_popup(f"Exported annotations to {export_path}", 3000)
 
 
-def export_to_yolo(annotations, video_path, export_path, show_popup=None):
+def export_to_yolo(annotations, video_path, export_path, show_popup=None, duplicate_initial_frames=False):
     import os
     import cv2
     os.makedirs(export_path, exist_ok=True)
