@@ -265,7 +265,6 @@ def export_to_pascal_voc(annotations, video_path, export_path, show_popup=None):
 
         bboxes = annotations.keyframes.get(frame_number, [])
 
-        # Create XML content
         xml_content = f"""<?xml version="1.0" encoding="UTF-8"?>
 <annotation>
     <folder>annotations</folder>
@@ -282,7 +281,6 @@ def export_to_pascal_voc(annotations, video_path, export_path, show_popup=None):
     <segmented>0</segmented>
 """
 
-        # Add object annotations for each bounding box
         for bbox in bboxes:
             xml_content += f"""
     <object>
@@ -302,12 +300,12 @@ def export_to_pascal_voc(annotations, video_path, export_path, show_popup=None):
 
         xml_content += "</annotation>"
 
-        # Save XML file
+        # save xml
         xml_filename = os.path.join(export_path, f"{frame_number:06d}.xml")
         with open(xml_filename, 'w') as f:
             f.write(xml_content)
 
-        # Save image file
+        # save image
         img_filename = os.path.join(export_path, f"{frame_number:06d}.jpg")
         cv2.imwrite(img_filename, frame)
 

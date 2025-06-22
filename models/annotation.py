@@ -52,25 +52,21 @@ class VideoAnnotations:
         if frame_num not in self.keyframes:
             self.keyframes[frame_num] = []
         
-        # Clear existing annotations for this frame
         self.keyframes[frame_num].clear()
         
-        # Add new bounding boxes with current label
         for bbox in bboxes:
-            # Create new bbox with current label
             labeled_bbox = BoundingBox(
                 x=bbox.x,
                 y=bbox.y,
                 width=bbox.width,
                 height=bbox.height,
-                label=bbox.label  # Apply current label
+                label=bbox.label
             )
             self.keyframes[frame_num].append(labeled_bbox)
         
         # self._update_interpolations()
 
     def add_segmentation_frame(self, frame_num: int, masks: List[SegmentationMask]):
-        """Add or update segmentation masks for a keyframe"""
         self.segmentation_keyframes[frame_num] = masks
 
     def add_polygon_keyframe(self, frame_idx: int, points: List[Tuple[float, float]], label: str):
@@ -96,12 +92,10 @@ class VideoAnnotations:
             if not start_boxes or not end_boxes:
                 continue
                 
-            # Interpolate each box separately (assuming matching indices)
             for box_idx in range(min(len(start_boxes), len(end_boxes))):
                 start_box = start_boxes[box_idx]
                 end_box = end_boxes[box_idx]
                 
-                # Only interpolate boxes with the same label
                 if start_box.label != end_box.label:
                     continue
                     
@@ -113,13 +107,12 @@ class VideoAnnotations:
                     width = int(np.round((1 - alpha) * start_box.width + alpha * end_box.width))
                     height = int(np.round((1 - alpha) * start_box.height + alpha * end_box.height))
                     
-                    # Create new interpolated box with the same label
                     interpolated_box = BoundingBox(
                         x=x,
                         y=y,
                         width=width,
                         height=height,
-                        label=start_box.label  # Preserve label
+                        label=start_box.label
                     )
                     
                     if frame not in self.interpolated_frames:
@@ -127,14 +120,12 @@ class VideoAnnotations:
                     self.interpolated_frames[frame].append(interpolated_box)
     
     def add_tracked_frame(self, frame_number: int, bbox: BoundingBox):
-        """Add a tracked bounding box with label"""
-        # Preserve the original label if the box has one
         tracked_bbox = BoundingBox(
             x=bbox.x,
             y=bbox.y,
             width=bbox.width,
             height=bbox.height,
-            label=getattr(bbox, 'label', self.current_label)  # Use existing or current label
+            label=getattr(bbox, 'label', self.current_label)
         )
         self.tracked_frames[frame_number] = [tracked_bbox]
 

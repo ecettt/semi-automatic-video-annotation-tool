@@ -77,7 +77,6 @@ class VideoAnnotatorWindow(QWidget):
     def __init__(self):
         super().__init__()
 
-        # Initialize components
 
         self.model_class_id = None
         self.selected_class_name = None
@@ -90,7 +89,7 @@ class VideoAnnotatorWindow(QWidget):
         self.video_view.set_new_annotation_mode(True)
         self.initial_tracker_bbox = None  # (x, y, w, h) in image coordinates
         self.first_label = None
-        self.awaiting_label = False #prevent re-annotation when cancel is pressed
+        self.awaiting_label = False
         self.model = None
         self.interpolation_active = False
 
@@ -100,7 +99,7 @@ class VideoAnnotatorWindow(QWidget):
         self.setup_ui()
         self.setup_connections()
 
-        # Video properties
+
         self.cap = None
         self.frame_count = 0
         self.skip_blurskip_blurry_frames = False
@@ -111,7 +110,7 @@ class VideoAnnotatorWindow(QWidget):
         self.video_height = 0
 
 
-        # Timer for playback
+
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.next_frame)
 
@@ -120,7 +119,7 @@ class VideoAnnotatorWindow(QWidget):
         self.setGeometry(100, 100, 1200, 700)
         self.resize(1600, 900)
 
-        # Main window styling
+
         self.setStyleSheet("""
             QWidget {
                 background-color: #000000;
@@ -136,9 +135,8 @@ class VideoAnnotatorWindow(QWidget):
             }
         """)
 
-        # Main layout - using horizontal splitter for side-by-side layout
         main_splitter = QSplitter(Qt.Orientation.Horizontal)
-        main_splitter.setHandleWidth(8)  # Slightly wider handle
+        main_splitter.setHandleWidth(8)
         main_splitter.setStyleSheet("""
             QSplitter::handle {
                 background-color: #333333;
@@ -150,13 +148,12 @@ class VideoAnnotatorWindow(QWidget):
             }
         """)
 
-        # Left side container (sidebar + video area)
         left_container = QWidget()
         left_layout = QHBoxLayout(left_container)
-        left_layout.setContentsMargins(0, 0, 10, 0)  # Right margin for spacing
+        left_layout.setContentsMargins(0, 0, 10, 0)
         left_layout.setSpacing(15)
 
-        # Left sidebar - action buttons (keep existing)
+
         sidebar = QWidget()
         sidebar.setFixedWidth(120)
         sidebar_layout = QVBoxLayout(sidebar)
@@ -183,10 +180,10 @@ class VideoAnnotatorWindow(QWidget):
             container_layout.setContentsMargins(0, 0, 0, 0)
             container_layout.setSpacing(8)
 
-            # Load icon from image file
+
             icon = QIcon(icon_path)
             btn.setIcon(icon)
-            btn.setIconSize(QSize(32, 32))  # Adjust size as needed
+            btn.setIconSize(QSize(32, 32))
             btn.setFixedSize(60, 60)
             btn.setStyleSheet("""
                 QPushButton {
@@ -201,21 +198,21 @@ class VideoAnnotatorWindow(QWidget):
                     background-color: #555555;
                 }
             """)
-            btn.setText("")  # Ensure no text appears on button
+            btn.setText("")
 
             container_layout.addWidget(btn, 0, Qt.AlignmentFlag.AlignHCenter)
 
-            # Add text label below button
+
             label = QLabel(text)
             label.setAlignment(Qt.AlignmentFlag.AlignCenter)
             container_layout.addWidget(label, 0, Qt.AlignmentFlag.AlignHCenter)
 
             sidebar_layout.addWidget(container)
 
-        # sidebar_layout.addStretch()
+
         left_layout.addWidget(sidebar)
 
-        # Video area with controls
+        # video area with controls
         video_container = QWidget()
         video_layout = QVBoxLayout(video_container)
         video_layout.setContentsMargins(5, 5, 5, 5)
@@ -229,7 +226,7 @@ class VideoAnnotatorWindow(QWidget):
         }
     """)
 
-        # Add Drawing Mode dropdown above the video display
+        # drawing mode dropdown
         self.drawing_mode_dropdown = QComboBox()
         self.drawing_mode_dropdown.addItems(["Bounding Box", "Polygon"])
         self.drawing_mode_dropdown.setStyleSheet("color: white; background-color: #2a2a2a;")
@@ -238,7 +235,7 @@ class VideoAnnotatorWindow(QWidget):
         video_layout.addWidget(self.drawing_mode_dropdown)
         video_layout.addWidget(self.video_view, 1)
 
-        # Playback controls
+        # playback controls
         playback_layout = QHBoxLayout()
         playback_layout.setContentsMargins(2, 2, 2, 2)
         playback_layout.setSpacing(8)
@@ -261,7 +258,6 @@ class VideoAnnotatorWindow(QWidget):
 
         video_layout.addLayout(playback_layout)
 
-        # Status label
         self.controls.popup_label.setStyleSheet("""
             background-color: #222222;
             color: white;
@@ -276,7 +272,7 @@ class VideoAnnotatorWindow(QWidget):
         self.frame_rate_slider = QSlider(Qt.Orientation.Horizontal)
         self.frame_rate_slider.setMinimum(1)
         self.frame_rate_slider.setMaximum(30)
-        self.frame_rate_slider.setValue(5)  # Default to 5 FPS
+        self.frame_rate_slider.setValue(5)
         self.frame_rate_slider.setTickPosition(QSlider.TickPosition.TicksBelow)
         self.frame_rate_slider.setTickInterval(5)
         self.frame_rate_slider.setVisible(False)
@@ -306,20 +302,18 @@ class VideoAnnotatorWindow(QWidget):
         """)
         self.choose_frame_rate_btn.setVisible(False)
 
-        # Right side - Annotations list
+        # annotations list
         annotations_panel = QWidget()
         annotations_layout = QVBoxLayout(annotations_panel)
         annotations_layout.setContentsMargins(10, 10, 10, 10)
-        annotations_layout.setSpacing(8)  # Space between title and list
+        annotations_layout.setSpacing(8)
 
-        # Add to layout (e.g., to the right-side annotation panel)
         annotations_layout.addWidget(self.frame_rate_slider)
         annotations_layout.addWidget(self.frame_rate_label)
         annotations_layout.addWidget(self.output_size_label)
         annotations_layout.addWidget(self.choose_frame_rate_btn)
 
 
-        # Title label for annotations list
         annotations_label = QLabel("Annotated Frames")
         annotations_label.setStyleSheet("""
                 QLabel {
@@ -335,7 +329,6 @@ class VideoAnnotatorWindow(QWidget):
         annotations_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         annotations_layout.addWidget(annotations_label)
 
-        # Annotations list widget
         self.annotations_list = QListWidget()
         self.annotations_list.setStyleSheet("""
                 QListWidget {
@@ -366,11 +359,9 @@ class VideoAnnotatorWindow(QWidget):
 
         main_splitter.addWidget(annotations_panel)
 
-        # Set stretch factors (video area gets more space)
         main_splitter.setStretchFactor(0, 4)
         main_splitter.setStretchFactor(1, 1)
 
-        # Set main layout
         main_layout = QHBoxLayout()
         main_layout.setContentsMargins(10, 10, 10, 10)
         main_layout.addWidget(main_splitter)
@@ -461,7 +452,7 @@ class VideoAnnotatorWindow(QWidget):
 
     def style_black_button(self, button, icon, size):
         button.setFixedSize(size, size)
-        button.setIcon(self.create_white_icon(icon))  # Force white icon
+        button.setIcon(self.create_white_icon(icon))
         button.setIconSize(QSize(size // 2, size // 2))
         button.setStyleSheet(f"""
             QPushButton, QToolButton {{
@@ -488,9 +479,8 @@ class VideoAnnotatorWindow(QWidget):
 
 
     def create_white_icon(self, standard_pixmap):
-        """Create a white version of a standard icon"""
         icon = self.style().standardIcon(standard_pixmap)
-        pixmap = icon.pixmap(32, 32)  # Get a reasonably sized pixmap
+        pixmap = icon.pixmap(32, 32)
         white_pixmap = pixmap.copy()
 
         # Paint the icon white
@@ -592,12 +582,12 @@ class VideoAnnotatorWindow(QWidget):
     def setup_icons(self):
         icon_size = QSize(24, 24)
 
-        # Playback buttons
+        # playback buttons
         self.controls.play_btn.setIconSize(icon_size)
         self.controls.prev_frame_btn.setIconSize(icon_size)
         self.controls.next_frame_btn.setIconSize(icon_size)
 
-        # Set white icons
+
         palette = self.palette()
         palette.setColor(QPalette.ColorRole.ButtonText, Qt.GlobalColor.white)
 
@@ -619,7 +609,6 @@ class VideoAnnotatorWindow(QWidget):
 
 
         for btn, icon_path in action_buttons:
-            # Create icon (with fallback to standard icons if needed)
             if isinstance(icon_path, str):  # Custom image path
                 icon = QIcon(icon_path)
                 if icon.isNull():  # Fallback if image not found
@@ -658,7 +647,7 @@ class VideoAnnotatorWindow(QWidget):
         if not self.cap:
             return
 
-        # Calculate the frame number based on the slider value
+        # calculate the frame number based on the slider value
         frame_num = int((value / 100) * self.frame_count)
         self.controls.frame_input.setText(str(frame_num))
 
@@ -824,16 +813,13 @@ class VideoAnnotatorWindow(QWidget):
                 ret, frame = self.cap.read()
                 if ret:
                     x, y, w, h = self.initial_tracker_bbox
-                    tracker_type ="CSRT"
+                    tracker_type = "CSRT"
                     success = self.tracker.initialize(frame, (x, y, w, h))
                     if success:
-                        video_item_rect = self.video_view.video_pixmap_item.sceneBoundingRect()
-                        scale_x = video_item_rect.width() / frame.shape[1]
-                        scale_y = video_item_rect.height() / frame.shape[0]
-                        scene_x = video_item_rect.x() + x * scale_x
-                        scene_y = video_item_rect.y() + y * scale_y
-                        scene_w = w * scale_x
-                        scene_h = h * scale_y
+                        scene_x = x
+                        scene_y = y
+                        scene_w = w
+                        scene_h = h
                         self.video_view.set_current_bbox(
                             QRectF(scene_x, scene_y, scene_w, scene_h),
                             Qt.GlobalColor.blue,
@@ -899,7 +885,6 @@ class VideoAnnotatorWindow(QWidget):
             return
 
         if self.current_frame >= self.frame_count:
-            # Video reached the end - stop playback but don't rewind
             self.timer.stop()
             self.paused = True
             self.update_play_button()
@@ -943,13 +928,13 @@ class VideoAnnotatorWindow(QWidget):
                                 self.annotations.add_keyframe(self.current_frame, [bbox])
                                 self.update_annotations_list()
                 elif getattr(self, 'model_type', None) == "YOLO-Seg":
-                    results = self.model.predict(frame, imgsz=640, conf=0.25, verbose=False)
+                    results = self.model.predict(frame, imgsz=640, conf=0.25, verbose=False) # frame üzerinde tahmin yap
                     for r in results:
                         if r.masks is not None:
-                            for mask, cls_id in zip(r.masks.data, r.boxes.cls):
+                            for mask, cls_id in zip(r.masks.data, r.boxes.cls): # modelin çıkardığı segmentasyon maskeleri ve class id'si
                                 if int(cls_id) == self.model_class_id:
-                                    binary_mask = mask.cpu().numpy().astype(np.uint8)
-                                    resized_mask = cv2.resize(binary_mask, (frame.shape[1], frame.shape[0]), interpolation=cv2.INTER_NEAREST)
+                                    binary_mask = mask.cpu().numpy().astype(np.uint8) # maskeyi 0-1 haline getir
+                                    resized_mask = cv2.resize(binary_mask, (frame.shape[1], frame.shape[0]), interpolation=cv2.INTER_NEAREST) # frame'in boyutuna göre yeniden boyutlandır
                                     segmentation = SegmentationMask(mask=resized_mask, label=self.selected_class_name)
                                     self.annotations.add_segmentation_frame(self.current_frame, [segmentation])
                                     self.update_annotations_list()
@@ -962,12 +947,12 @@ class VideoAnnotatorWindow(QWidget):
 
                             if self.model_class_id < probs.shape[0]:
                                 h, w = frame.shape[:2]
-                                class_prob = probs[self.model_class_id]
+                                class_prob = probs[self.model_class_id] # seçilen classa ait piksellerin olabilirlik değeri
                                 class_prob_resized = cv2.resize(class_prob, (w, h), interpolation=cv2.INTER_LINEAR)
-                                class_mask = (class_prob_resized > 0.5).astype(np.uint8)
+                                class_mask = (class_prob_resized > 0.5).astype(np.uint8) #piksel olasılığı %50 den büyükse 1 değilse 0 -> binary segmentation mask
 
                                 # selected_frame = int(self.controls.frame_input.text()) if self.controls.frame_input.text() else -1
-                                mask_area = np.sum(class_mask)
+                                mask_area = np.sum(class_mask) #maskede kaç 1 var
                                 if mask_area < 50:
                                     print(f"Skipping frame {self.current_frame} — insignificant mask area ({mask_area} pixels).")
                                 else:
@@ -1040,7 +1025,6 @@ class VideoAnnotatorWindow(QWidget):
             self.update_controls()
 
     def interpolate_annotations(self):
-        """Interpolate between keyframes"""
         if len(self.annotations.keyframes) < 2:
             self.show_popup("Need at least 2 keyframes to interpolate", 2000)
             return
@@ -1299,52 +1283,6 @@ class VideoAnnotatorWindow(QWidget):
 
         return cv2.resize(frame, (new_width, new_height))
 
-    # def process_annotations(self, frame):
-    #     # Get annotations for current frame
-    #     bboxes = self.annotations.get_annotations_for_frame(self.current_frame)
-    #
-    #     if not bboxes:
-    #         return
-    #
-    #     # Convert video coordinates to scene coordinates
-    #     video_item_rect = self.video_view.video_pixmap_item.sceneBoundingRect()
-    #     scale_x = video_item_rect.width() / frame.shape[1]
-    #     scale_y = video_item_rect.height() / frame.shape[0]
-    #
-    #     for bbox in bboxes:
-    #         scene_x = video_item_rect.x() + bbox.x * scale_x
-    #         scene_y = video_item_rect.y() + bbox.y * scale_y
-    #         scene_w = bbox.width * scale_x
-    #         scene_h = bbox.height * scale_y
-    #
-    #         self.video_view.set_current_bbox(
-    #             QRectF(scene_x, scene_y, scene_w, scene_h),
-    #             Qt.GlobalColor.green
-    #         )
-
-    # def process_tracking(self, frame):
-    #     if not self.tracker.tracker:
-    #         return
-    #
-    #     success, bbox = self.tracker.update(frame)
-    #     if not success:
-    #         return
-    #
-    #     # Convert tracker coordinates to scene coordinates
-    #     video_item_rect = self.video_view.video_pixmap_item.sceneBoundingRect()
-    #     scale_x = video_item_rect.width() / frame.shape[1]
-    #     scale_y = video_item_rect.height() / frame.shape[0]
-    #
-    #     x, y, w, h = map(int, bbox)
-    #     scene_x = video_item_rect.x() + x * scale_x
-    #     scene_y = video_item_rect.y() + y * scale_y
-    #     scene_w = w * scale_x
-    #     scene_h = h * scale_y
-    #
-    #     self.video_view.set_current_bbox(
-    #         QRectF(scene_x, scene_y, scene_w, scene_h),
-    #         Qt.GlobalColor.blue
-    #     )
 
     def add_keyframe(self):
         if hasattr(self, 'awaiting_label_confirmation'):
@@ -1877,7 +1815,7 @@ class VideoAnnotatorWindow(QWidget):
                 return
             self.annotations.keyframes[self.current_frame] = []
 
-            # ➕ Yeni bbox ekle
+            # Yeni bbox ekle
             bbox = BoundingBox(x, y, w, h, label)
             self.annotations.add_keyframe(self.current_frame, [bbox])
             self.update_annotations_list()
